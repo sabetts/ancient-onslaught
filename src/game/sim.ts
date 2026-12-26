@@ -261,6 +261,8 @@ export interface GameState {
   wrath: WrathState;
   nextId: number;
   events: SimEvent[];
+  /** Debug-only invincibility toggle (set from the debug panel). */
+  godMode: boolean;
   /** Set whenever something changes that the HUD should eagerly refresh. */
   hudDirty: boolean;
 }
@@ -321,6 +323,7 @@ export function createGame(seed: number = randomSeed()): GameState {
     wrath: { meter: 0, active: 0, elapsed: 0, strikes: [], strikeIndex: 0 },
     nextId: 1,
     events: [],
+    godMode: false,
     hudDirty: true,
   };
   // Starter defence is free and online from the first second.
@@ -1397,6 +1400,7 @@ function killEnemy(state: GameState, enemy: Enemy, source: DamageSource): void {
 function hitRider(state: GameState, damage: number, fromX: number, fromY: number): boolean {
   const p = state.player;
   if (p.invuln > 0 || state.mode !== 'playing') return false;
+  if (state.godMode) { p.invuln = PLAYER.invulnTime; return false; }
   state.crownHp = Math.max(0, state.crownHp - damage);
   p.invuln = PLAYER.invulnTime;
   p.hitFlash = 0.35;
@@ -1413,6 +1417,7 @@ function hitRider(state: GameState, damage: number, fromX: number, fromY: number
 
 function handleLeak(state: GameState, enemy: Enemy): void {
   enemy.dead = true;
+  if (state.godMode) return;
   state.wave.leaked += 1;
   state.crownHp = Math.max(0, state.crownHp - enemy.gateDmg);
   state.hudDirty = true;
@@ -1457,6 +1462,13 @@ export function ownedBoons(state: GameState): Array<{ def: BoonDef; stacks: numb
   return BOONS
     .filter((b) => (state.boons[b.id] ?? 0) > 0)
     .map((b) => ({ def: b, stacks: state.boons[b.id] }));
+}
+
+/** Debug helper: end the run immediately. */
+export function debugLose(state: GameState): void {
+  if (state.mode !== 'playing') return;
+  state.crownHp = 0;
+  endRun(state);
 }
 
 /** Debug helper: advance the intermission immediately. */

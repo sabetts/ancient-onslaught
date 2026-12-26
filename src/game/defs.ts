@@ -166,7 +166,7 @@ export const TOWERS: Record<TowerKey, TowerDef> = {
   flame: {
     key: 'flame', name: 'Flame Cauldron', color: '#ff9f43', glow: '#ff5e1a',
     blurb: 'Scorches every enemy packed around it.',
-    cost: 50, maxLevel: TOWER_MAX_LEVEL, specialLabel: 'Burn radius',
+    cost: 50, maxLevel: TOWER_MAX_LEVEL, specialLabel: 'Targets',
     stats(level) {
       const l = Math.max(1, Math.min(TOWER_MAX_LEVEL, level));
       return {
@@ -179,7 +179,7 @@ export const TOWERS: Record<TowerKey, TowerDef> = {
     upgradeCost(level) {
       return Math.round(this.cost * 0.85 * Math.pow(2.0, level - 1));
     },
-    specialValue(_s, level) { return `${78 + 6 * (Math.max(1, Math.min(5, level)) - 1)}px`; },
+    specialValue() { return 'All in range'; },
   },
   ballista: {
     key: 'ballista', name: 'Ballista', color: '#ffd76a', glow: '#ffb300',

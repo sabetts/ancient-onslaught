@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   EMPTY_INPUT, applyBoon, buildTower, continueEndless, createGame, debugAddCoins,
-  debugKillAll, debugSpawn, drainEvents, padUnlocked, previewTowerStats, rollBoons,
+  debugKillAll, debugLose, debugSpawn, drainEvents, padUnlocked, previewTowerStats, rollBoons,
   sellTower, step, towerAtPad, towerStats, triggerWrath, upgradeCostFor, upgradeTower,
   type GameState,
 } from '../src/game/sim';
@@ -347,6 +347,38 @@ describe('wrath and end states', () => {
     b!.dist = ROAD.length + 5; b!.baseSpeed = 0;
     step(state, EMPTY_INPUT, 1 / 60);
     expect(state.mode).toBe('gameover');
+  });
+
+  it('god mode ignores leaks and damage, and debugLose still ends the run', () => {
+    const state = createGame(32);
+    quietIntermission(state);
+    state.godMode = true;
+    state.crownHp = 1;
+    const g = debugSpawn(state, 'ghoul', {});
+    g!.dist = ROAD.length + 5; g!.baseSpeed = 0;
+    step(state, EMPTY_INPUT, 1 / 60);
+    expect(state.mode).toBe('playing');
+    expect(state.crownHp).toBe(1);
+    const b = debugSpawn(state, 'ogre_king', {});
+    b!.dist = ROAD.length + 5; b!.baseSpeed = 0;
+    step(state, EMPTY_INPUT, 1 / 60);
+    expect(state.mode).toBe('playing');
+    debugLose(state);
+    expect(state.mode).toBe('gameover');
+    expect(state.crownHp).toBe(0);
+  });
+
+  it('elite spawns have more health, coins and gate damage than their regular versions', () => {
+    const state = createGame(33);
+    quietIntermission(state);
+    const normal = debugSpawn(state, 'orc', {});
+    const elite = debugSpawn(state, 'orc', { elite: true });
+    expect(elite!.elite).toBe(true);
+    expect(elite!.maxHp).toBeGreaterThan(normal!.maxHp * 2.5);
+    expect(elite!.coinValue).toBeGreaterThan(normal!.coinValue * 2);
+    expect(elite!.gateDmg).toBeGreaterThan(normal!.gateDmg);
+    // Ghouls are not eligible to be elites.
+    expect(debugSpawn(state, 'ghoul', { elite: true })!.elite).toBe(false);
   });
 
   it('can clear the campaign with kill-all, apply decrees, win, and continue into endless', () => {

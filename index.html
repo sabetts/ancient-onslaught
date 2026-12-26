@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#070b14" />
+    <meta
+      name="description"
+      content="Ancient Onslaught — ride, shoot and build as a king or queen against an endless medieval horde. One HTML file, no downloads."
+    />
+    <title>Ancient Onslaught — Ride. Shoot. Annihilate.</title>
+  </head>
+  <body>
+    <div id="page-bg" aria-hidden="true"></div>
+    <div id="shell" aria-label="Ancient Onslaught game">
+      <canvas id="game" width="540" height="960"></canvas>
+
+      <!-- ============================== HUD ============================== -->
+      <div id="hud" class="hud is-hidden" aria-hidden="true">
+        <div class="hud-top">
+          <div class="crown-meter" id="crown-meter">
+            <span class="crown-ico" data-icon="crown"></span>
+            <div class="crown-meter-body">
+              <div class="crown-meter-label"><span>CROWN</span><b id="crown-text">20 / 20</b></div>
+              <div class="crown-bar"><div class="crown-fill" id="crown-fill"></div></div>
+            </div>
+          </div>
+          <div class="wave-pill" title="Current wave">
+            <span class="wave-cap">WAVE</span><b id="wave-num">1</b>
+          </div>
+          <div class="coin-pill" id="coin-pill" title="Royal coins">
+            <span class="coin-ico" data-icon="coin"></span><b id="coin-num">10</b>
+          </div>
+          <button id="btn-pause" class="icon-btn hud-pause" aria-label="Pause game" title="Pause (P)">
+            <span data-icon="pause"></span>
+          </button>
+        </div>
+
+        <div id="boss-bar" class="boss-bar is-hidden">
+          <div class="boss-name-row">
+            <span id="boss-name">BOSS</span>
+            <span id="boss-hp-text">0 / 0</span>
+          </div>
+          <div class="boss-track"><div class="boss-fill" id="boss-fill"></div></div>
+        </div>
+
+        <div id="combo-badge" class="combo-badge is-hidden">
+          <div class="combo-top"><span class="combo-x" id="combo-x">x5</span><span class="combo-word">COMBO</span></div>
+          <div class="combo-track"><div id="combo-fill"></div></div>
+        </div>
+
+        <button id="btn-wrath" class="wrath-btn" aria-label="Unleash Crownfire" title="Crownfire (Space)">
+          <span class="wrath-glow" aria-hidden="true"></span>
+          <span class="wrath-icon" data-icon="flame"></span>
+          <span class="wrath-label">CROWN FIRE</span>
+          <span class="wrath-pct" id="wrath-pct">0%</span>
+        </button>
+
+        <div id="toast" class="toast is-hidden" role="status"></div>
+      </div>
+
+      <!-- ============================ TITLE ============================== -->
+      <section id="screen-title" class="overlay title-screen">
+        <div class="title-head">
+          <div class="title-kicker"><span class="rule"></span>A ROYAL HORDE-SLAYER<span class="rule"></span></div>
+          <h1 class="logo" aria-label="Ancient Onslaught">
+            <span class="logo-small">ANCIENT</span>
+            <span class="logo-big">ONSLAUGHT</span>
+          </h1>
+          <p class="title-tagline">RIDE &middot; SHOOT &middot; BUILD &middot; ANNIHILATE</p>
+        </div>
+
+        <div class="title-foot">
+          <div class="hero-pick" role="group" aria-label="Choose your monarch">
+            <button class="hero-choice is-active" id="pick-king" data-hero="king" aria-pressed="true">
+              <span class="hero-crown" data-icon="crown"></span>
+              <span class="hero-name">KING</span>
+            </button>
+            <button class="hero-choice" id="pick-queen" data-hero="queen" aria-pressed="false">
+              <span class="hero-crown" data-icon="crown"></span>
+              <span class="hero-name">QUEEN</span>
+            </button>
+          </div>
+          <button id="btn-start" class="btn btn-primary btn-cta">
+            <span>BEGIN THE ONSLAUGHT</span>
+            <span class="btn-arrow" data-icon="arrowRight"></span>
+          </button>
+          <div class="title-links">
+            <button id="btn-howto-title" class="btn btn-ghost btn-small">
+              <span data-icon="info"></span><span>HOW TO PLAY</span>
+            </button>
+            <button id="btn-sound-title" class="btn btn-ghost btn-small">
+              <span data-icon="soundOn" id="sound-ico-title"></span><span id="sound-label-title">SOUND ON</span>
+            </button>
+          </div>
+          <div class="best-line" id="best-line">FIRST REIGN &middot; NO RECORD YET</div>
+        </div>
+      </section>
+
+      <!-- ============================ HELP =============================== -->
+      <div id="overlay-help" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="How to play">
+        <div class="sheet help-sheet">
+          <button class="sheet-close" id="btn-help-close" aria-label="Close help"><span data-icon="close"></span></button>
+          <div class="sheet-kicker">FIELD MANUAL</div>
+          <h2 class="sheet-title">HOW TO PLAY</h2>
+          <div class="help-list">
+            <div class="help-row">
+              <span class="help-ico ico-blue" data-icon="arrowRight"></span>
+              <div><b>RIDE</b><p>Drag the left side of the screen to steer your mount. On a keyboard use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrow keys.</p></div>
+            </div>
+            <div class="help-row">
+              <span class="help-ico ico-gold" data-icon="target"></span>
+              <div><b>SHOOT</b><p>Hold and drag on the right side to aim your scepter, or just focus on riding &mdash; it fires at the most dangerous monster automatically. Desktop: hold the mouse button to aim.</p></div>
+            </div>
+            <div class="help-row">
+              <span class="help-ico ico-green" data-icon="hammer"></span>
+              <div><b>BUILD</b><p>Tap a glowing build pad and spend coins on one of four defences, then upgrade it to level 5. The battle pauses while you shop.</p></div>
+            </div>
+            <div class="help-row">
+              <span class="help-ico ico-red" data-icon="flame"></span>
+              <div><b>CROWN FIRE</b><p>Kills charge the Wrath meter. When the button at the bottom-right ignites, smash it to erase the horde in a storm of golden fire.</p></div>
+            </div>
+            <div class="help-row">
+              <span class="help-ico ico-purple" data-icon="crown"></span>
+              <div><b>RULE</b><p>You and the palace share one Crown HP pool. Monsters hitting you deal 1&ndash;2; monsters reaching the palace gate deal far more, and a boss reaching the gate ends the reign. Pick a Royal Decree at the start and after every boss. Survive 20 waves to win, then ride forever in Endless.</p></div>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-block" id="btn-help-ok">GOT IT</button>
+        </div>
+      </div>
+
+      <!-- ============================ DECREE ============================= -->
+      <div id="overlay-decree" class="overlay decree-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Royal Decree">
+        <div class="decree-head">
+          <div class="decree-kicker">THE CROWN REWARDS VALOUR</div>
+          <h2 class="decree-title">ROYAL DECREE</h2>
+          <p class="decree-sub">Choose one boon to empower your reign</p>
+        </div>
+        <div id="decree-cards" class="decree-cards"></div>
+      </div>
+
+      <!-- ============================ BUILD ============================== -->
+      <div id="overlay-build" class="overlay bottom-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Build defences">
+        <div class="sheet build-sheet">
+          <div class="sheet-head">
+            <div>
+              <div class="sheet-kicker" id="build-kicker">FORTIFY THE ROAD</div>
+              <h2 class="sheet-title sheet-title-left" id="build-title">BUILD A DEFENCE</h2>
+            </div>
+            <button class="sheet-close sheet-close-inline" id="btn-build-close" aria-label="Close build menu"><span data-icon="close"></span></button>
+          </div>
+          <div id="build-body" class="build-body"></div>
+        </div>
+      </div>
+
+      <!-- ============================ PAUSE ============================== -->
+      <div id="overlay-pause" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Paused">
+        <div class="sheet pause-sheet">
+          <div class="sheet-kicker">THE BATTLE WAITS</div>
+          <h2 class="sheet-title">PAUSED</h2>
+          <div class="pause-stats" id="pause-stats"></div>
+          <button class="btn btn-primary btn-block" id="btn-resume">RESUME THE CHARGE</button>
+          <div class="pause-grid">
+            <button class="btn btn-secondary" id="btn-pause-help"><span data-icon="info"></span><span>HOW TO PLAY</span></button>
+            <button class="btn btn-secondary" id="btn-pause-sound"><span data-icon="soundOn" id="sound-ico-pause"></span><span id="sound-label-pause">SOUND: ON</span></button>
+            <button class="btn btn-secondary" id="btn-pause-shake"><span data-icon="star"></span><span id="shake-label">SHAKE: ON</span></button>
+            <button class="btn btn-secondary" id="btn-restart"><span data-icon="retry"></span><span>RESTART RUN</span></button>
+          </div>
+          <button class="btn btn-ghost btn-block" id="btn-quit">ABANDON TO TITLE</button>
+        </div>
+      </div>
+
+      <!-- ============================= END =============================== -->
+      <div id="overlay-end" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Run complete">
+        <div class="sheet end-sheet" id="end-sheet">
+          <div class="end-kicker" id="end-kicker">THE REIGN ENDS</div>
+          <h2 class="end-title" id="end-title">THE CROWN HAS FALLEN</h2>
+          <p class="end-blurb" id="end-blurb"></p>
+          <div class="end-score">
+            <span class="end-score-cap">SCORE</span>
+            <b id="end-score">0</b>
+            <span class="end-best" id="end-best"></span>
+          </div>
+          <div class="end-stats" id="end-stats"></div>
+          <div class="end-boons" id="end-boons"></div>
+          <button class="btn btn-primary btn-block" id="btn-end-primary">RIDE AGAIN</button>
+          <div class="end-actions">
+            <button class="btn btn-secondary" id="btn-end-new">NEW RUN</button>
+            <button class="btn btn-ghost" id="btn-end-title">TITLE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- =========================== DEBUG =============================== -->
+      <div id="debug-panel" class="debug-panel is-hidden" aria-label="Debug tools">
+        <div class="debug-head">
+          <span>DEBUG</span>
+          <button id="dbg-collapse" title="Toggle debug panel (`)">HIDE</button>
+        </div>
+        <div class="debug-body" id="dbg-body">
+          <div class="dbg-row">
+            <label for="dbg-wave">Wave</label>
+            <input id="dbg-wave" type="number" min="1" max="999" value="1" />
+            <button id="dbg-jump">GO</button>
+            <button id="dbg-clearwave">Clear wave</button>
+          </div>
+          <div class="dbg-row">
+            <button id="dbg-coins">+500 coins</button>
+            <button id="dbg-wrath">Fill Wrath</button>
+            <button id="dbg-killall">Kill all</button>
+          </div>
+          <div class="dbg-row">
+            <button id="dbg-boss">Spawn boss</button>
+            <button id="dbg-elite">Spawn elites</button>
+            <button id="dbg-decree">Decree</button>
+          </div>
+          <div class="dbg-row">
+            <button id="dbg-god">God: OFF</button>
+            <button id="dbg-speed">Speed x1</button>
+            <button id="dbg-win">Win</button>
+            <button id="dbg-lose">Lose</button>
+          </div>
+          <div class="dbg-row">
+            <label for="dbg-seed">Seed</label>
+            <input id="dbg-seed" type="number" placeholder="random" />
+            <button id="dbg-restart">Restart</button>
+          </div>
+          <pre id="dbg-state"></pre>
+        </div>
+      </div>
+
+    </div>
+    <!-- ========================= ROTATE OVERLAY ========================= -->
+    <div id="rotate-overlay" class="rotate-overlay is-hidden">
+      <div class="rotate-card">
+        <span class="rotate-ico" data-icon="retry"></span>
+        <b>ROTATE TO PORTRAIT</b>
+        <p>Ancient Onslaught is a one-thumb, portrait-format battlefield.</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
