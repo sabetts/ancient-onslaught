@@ -320,7 +320,12 @@ export class App {
   }
 
   private hideOverlay(el: HTMLElement): void {
+    const wasTop = !el.classList.contains('is-hidden');
     el.classList.add('is-hidden');
+    const revealed = this.topLayer();
+    // Closing a sheet reveals the layer beneath it immediately; guard that
+    // layer for a beat so the second tap of a double-tap cannot hit it.
+    if (wasTop && revealed) this.guardPointer(revealed);
     this.syncModalState();
   }
 
@@ -467,7 +472,9 @@ export class App {
 
       // Auto-repeat from a held key must never flip a toggle or buy things.
       if (e.repeat) {
-        if (['Escape', 'KeyP', 'Space', 'Backquote'].includes(e.code)) e.preventDefault();
+        // Enter would otherwise keep activating the focused button at the OS
+        // key-repeat rate (double upgrades, auto-picking decree cards, ...).
+        if (['Escape', 'KeyP', 'Space', 'Backquote', 'Enter', 'NumpadEnter'].includes(e.code)) e.preventDefault();
         return;
       }
 
@@ -494,6 +501,7 @@ export class App {
   }
 
   private focusScope: HTMLElement | null = null;
+  private helpReturnFocus: HTMLElement | null = null;
 
   private pickHero(hero: Hero): void {
     this.hero = hero;
@@ -523,6 +531,8 @@ export class App {
   private openHelp(): void {
     this.audio.click();
     this.closePauseConfirm(false);
+    const opener = document.activeElement as HTMLElement | null;
+    this.helpReturnFocus = opener && opener !== document.body && opener.getClientRects().length > 0 ? opener : null;
     this.helpOpen = true;
     this.showOverlay(this.overlayHelp);
   }
@@ -530,7 +540,12 @@ export class App {
   private closeHelp(): void {
     this.audio.back();
     this.helpOpen = false;
+    const back = this.helpReturnFocus;
+    this.helpReturnFocus = null;
     this.hideOverlay(this.overlayHelp);
+    if (back && document.contains(back) && !back.closest('[inert]') && back.getClientRects().length > 0) {
+      back.focus({ preventScroll: true });
+    }
   }
 
   // --- Destructive confirmation (restart / abandon) -----------------------
@@ -544,6 +559,7 @@ export class App {
       : 'Abandon this run and return to the title screen?';
     this.pauseConfirmYes.textContent = kind === 'restart' ? 'YES, RESTART' : 'YES, ABANDON';
     this.pauseConfirm.classList.remove('is-hidden');
+    this.pauseSheet.classList.add('is-confirming');
     for (const child of Array.from(this.pauseSheet.children)) {
       if (child !== this.pauseConfirm) (child as HTMLElement).inert = true;
     }
@@ -556,6 +572,7 @@ export class App {
     const was = this.pendingDestructive;
     this.pendingDestructive = null;
     this.pauseConfirm.classList.add('is-hidden');
+    this.pauseSheet.classList.remove('is-confirming');
     for (const child of Array.from(this.pauseSheet.children)) {
       if (child !== this.pauseConfirm) (child as HTMLElement).inert = false;
     }
@@ -814,13 +831,14 @@ export class App {
         const afford = s.coins + 1e-6 >= def.cost;
         const shortfall = Math.max(1, Math.ceil(def.cost - s.coins - 1e-6));
         const st = previewTowerStats(s, kind, 1);
+        const dps = st.damage / st.cooldown;
         return `
           <button type="button" class="build-card${afford ? '' : ' cant-afford'}" data-kind="${kind}" style="--accent:${def.color}"
             aria-label="${def.name}, costs ${def.cost} coins. ${def.blurb}${afford ? '' : ` Need ${shortfall} more coins.`}">
             <span class="build-card-art"><canvas data-art="${kind}"></canvas></span>
             <span class="build-card-name">${def.name}</span>
             <span class="build-card-desc">${def.blurb}</span>
-            <span class="build-card-stats"><span>RNG ${Math.round(st.range)}</span><span>DMG ${fmtStat(st.damage)}</span><span>${fmtRate(st.cooldown)}</span></span>
+            <span class="build-card-stats"><span>RANGE ${Math.round(st.range)}</span><span>DPS ${dps.toFixed(1)}</span><span>RATE ${(1 / st.cooldown).toFixed(1)}/s</span></span>
             <span class="build-card-cost">${icon('coin')}${def.cost}</span>
             ${afford ? '' : `<span class="build-card-need">NEED ${shortfall} MORE</span>`}
           </button>`;
@@ -828,7 +846,7 @@ export class App {
       this.buildBody.innerHTML = `
         <div class="build-options">${cards}</div>
         ${this.warChestHtml(s)}
-        <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins. The battle is paused while you build. Hover or press a card to preview its range on the road.</p>`;
+        <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins. Battle paused while you build.</p>`;
       this.buildBody.querySelectorAll<HTMLCanvasElement>('canvas[data-art]').forEach((c) => {
         renderTowerIcon(c, c.dataset.art as TowerKey, 3);
       });
@@ -902,7 +920,7 @@ export class App {
           <div class="tower-stats">${statsHtml}</div>
           ${actionsHtml}
           ${this.warChestHtml(s)}
-          <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins. ${next ? `Next level costs <b>${cost}</b>.` : 'This defence has reached its peak.'}</p>
+          <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins.${next ? ` Next level costs <b>${cost}</b>.` : ' This defence is maxed.'}</p>
         </div>`;
 
       const portrait = this.buildBody.querySelector<HTMLCanvasElement>('canvas[data-tower-art]');
@@ -1021,16 +1039,17 @@ export class App {
     if (!s) return;
     const choices = rollBoons(s, 3) as unknown as DecreeChoice[];
     if (!choices.length) {
-      // Every boon is maxed; simply carry on with clean state.
+      // Every boon is maxed: carry on without a modal. Do NOT reset input or
+      // blur, because the player may still be holding a movement stick/key.
       this.hideOverlay(this.overlayDecree);
       this.selectedPad = null;
       this.previewTower = null;
       this.slowmo = 0;
-      this.view = 'playing';
-      this.input.reset();
-      this.input.enabled = s.mode === 'playing';
+      if (this.view === 'decree') {
+        this.view = 'playing';
+        this.input.enabled = s.mode === 'playing';
+      }
       this.updateHud(true);
-      this.blurActive();
       return;
     }
     this.decreeChoices = choices;
@@ -1116,6 +1135,7 @@ export class App {
     const s = this.state;
     if (!s || this.endShown) return;
     this.endShown = true;
+    this.hideToast();
     this.endKind = kind;
     this.view = 'end';
     this.slowmo = 0;
@@ -1183,6 +1203,7 @@ export class App {
     const s = this.state;
     if (!s || this.endKind !== 'victory') return;
     if (!continueEndless(s)) return;
+    this.hideToast();
     this.hideOverlay(this.overlayEnd);
     this.endKind = null;
     this.endShown = false;
@@ -1329,7 +1350,6 @@ export class App {
       // Revive a finished run in a clean, playable state (never leave a live
       // run sitting at 0 Crown HP or with stale monsters/projectiles around).
       s.mode = 'playing';
-      s.endless = false;
       s.crownHp = s.crownMaxHp;
       s.enemies = [];
       s.bolts = [];
@@ -1587,7 +1607,7 @@ export class App {
         : charged
           ? 'Crownfire is charged; waiting for a target'
           : `Crownfire charging: ${Math.floor(meter)} percent`);
-    this.wrathPct.textContent = busy ? 'BURN!' : ready ? 'READY' : charged ? 'HOLD' : `${Math.floor(meter)}%`;
+    this.wrathPct.textContent = busy ? 'BURN!' : ready ? 'READY' : charged ? 'WAIT' : `${Math.floor(meter)}%`;
   }
 
   // -----------------------------------------------------------------------
@@ -1599,6 +1619,10 @@ export class App {
     let dt = this.lastTs ? now - this.lastTs : 1 / 60;
     this.lastTs = now;
     dt = Math.max(0, Math.min(0.05, dt));
+
+    // Rotation overlay gate: never step the world under the rotate prompt
+    // (even if a run was started via keyboard/debug while already landscape).
+    if (this.rotateActive && this.view === 'playing') this.pauseGame();
 
     const s = this.state;
     if (this.view === 'playing' && s) {

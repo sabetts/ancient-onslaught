@@ -218,6 +218,19 @@ async function mobileFlow(browser) {
   const lvl = await page.evaluate(() => window.__ancientOnslaught.getState().towers.find((t) => t.kind === 'flame').level);
   check(lvl === 2, 'double-tapping UPGRADE only buys one level', `level=${lvl}`);
   await shot(page, '09-tower-upgraded');
+  // Holding Enter on the refocused action must not machine-gun upgrades.
+  await page.evaluate(() => document.querySelector('[data-action="upgrade"]')?.focus());
+  const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' };
+  await touch.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', autoRepeat: false, ...key });
+  await page.waitForTimeout(90);
+  for (let i = 0; i < 12; i++) {
+    await touch.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', autoRepeat: true, ...key });
+    await page.waitForTimeout(55);
+  }
+  await touch.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await page.waitForTimeout(280);
+  const heldLvl = await page.evaluate(() => window.__ancientOnslaught.getState().towers.find((t) => t.kind === 'flame').level);
+  check(heldLvl === 3, 'holding Enter on the refocused UPGRADE button buys only one more level', `level=${heldLvl}`);
   await tapSel(page, '#btn-build-close');
   await page.waitForTimeout(300);
   check((await info(page)).view === 'playing', 'closing the build sheet resumes play');
@@ -261,6 +274,8 @@ async function mobileFlow(browser) {
   check(await page.locator('#overlay-help').isVisible(), 'help sheet opens above pause');
   await shot(page, '13-help');
   await tapSel(page, '#btn-help-ok');
+  const pauseRevealGuard = await page.evaluate(() => document.getElementById('overlay-pause').classList.contains('ghost-guard'));
+  check(pauseRevealGuard, 'closing help re-guards the pause sheet underneath against ghost taps');
   await page.waitForTimeout(280);
   check(await page.locator('#overlay-pause').isVisible(), 'closing help returns to the pause sheet');
   await tapSel(page, '#btn-pause-sound');
@@ -554,6 +569,14 @@ async function edgeFlows(browser) {
   const rt2 = await lp.evaluate(() => window.__ancientOnslaught.getState().time);
   check(rinfo1.view === 'paused' && Math.abs(rt1 - rt2) < 1e-9, 'rotating to landscape pauses the sim while the prompt is up', `view=${rinfo1.view} dt=${(rt2 - rt1).toFixed(3)}`);
   await lp.screenshot({ path: path.join(SHOTS, '22-landscape-paused.png') });
+  // A debug/kb run started while already landscape must pause under the prompt too.
+  await lp.evaluate(() => window.__ancientOnslaught.restart(11));
+  await lp.waitForTimeout(180);
+  const rinfo2 = await api(lp, 'getDebugInfo');
+  const rt3 = await lp.evaluate(() => window.__ancientOnslaught.getState().time);
+  await lp.waitForTimeout(420);
+  const rt4 = await lp.evaluate(() => window.__ancientOnslaught.getState().time);
+  check(rinfo2.view === 'paused' && Math.abs(rt3 - rt4) < 1e-9, 'starting a run while already landscape pauses immediately under the prompt', `view=${rinfo2.view}`);
   await lp.setViewportSize({ width: 390, height: 844 });
   await lp.waitForTimeout(360);
   check(await lp.locator('#overlay-pause').isVisible() && (await info(lp)).view === 'paused', 'returning to portrait shows the pause sheet (no unseen damage)');
@@ -639,6 +662,8 @@ async function smallPhoneFlow(browser) {
   await shot(page, '25-small-help-scrolled');
   const okBox = await page.locator('#btn-help-ok').boundingBox();
   if (okBox) await page.touchscreen.tap(okBox.x + okBox.width / 2, okBox.y + okBox.height / 2);
+  const smallTitleGuard = await page.evaluate(() => document.getElementById('screen-title').classList.contains('ghost-guard'));
+  check(smallTitleGuard, 'closing help re-guards the title screen underneath');
   await page.waitForTimeout(360);
   await tapSel(page, '#btn-start');
   await page.waitForTimeout(500);

@@ -111,8 +111,8 @@ export function enemyCoinScale(wave: number): number {
 /** Bosses do not use the normal HP curve; each appearance is a step up. */
 export function bossHpFor(wave: number): number {
   const tier = Math.max(0, wave / BOSS_EVERY - 1);
-  if (tier <= 4) return Math.round(1300 * Math.pow(2.0, tier));
-  return Math.round(20800 * Math.pow(1.45, tier - 4));
+  if (tier <= 4) return Math.round(1300 * Math.pow(2.1, tier));
+  return Math.round(Math.round(1300 * Math.pow(2.1, 4)) * Math.pow(1.45, tier - 4));
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +189,7 @@ export const TOWERS: Record<TowerKey, TowerDef> = {
     stats(level) {
       const l = Math.max(1, Math.min(TOWER_MAX_LEVEL, level));
       return {
-        damage: 34 * Math.pow(1.5, l - 1),
+        damage: 31 * Math.pow(1.5, l - 1),
         cooldown: 2.15 * Math.pow(0.95, l - 1),
         range: 300 + 8 * (l - 1),
         special: l >= 5 ? 6 : l >= 3 ? 5 : 4,
@@ -203,14 +203,14 @@ export const TOWERS: Record<TowerKey, TowerDef> = {
   storm: {
     key: 'storm', name: 'Storm Spire', color: '#6fe7ff', glow: '#3bb9ff',
     blurb: 'Chain lightning that arcs through the horde.',
-    cost: 70, maxLevel: TOWER_MAX_LEVEL, specialLabel: 'Chain targets',
+    cost: 60, maxLevel: TOWER_MAX_LEVEL, specialLabel: 'Chain targets',
     stats(level) {
       const l = Math.max(1, Math.min(TOWER_MAX_LEVEL, level));
       return {
-        damage: 24.5 * Math.pow(1.5, l - 1),
+        damage: 29 * Math.pow(1.5, l - 1),
         cooldown: 1.5 * Math.pow(0.93, l - 1),
-        range: 155 + 8 * (l - 1),
-        special: 2 + Math.ceil(l / 2),
+        range: 190 + 10 * (l - 1),
+        special: 3 + Math.floor((l + 1) / 2),
       };
     },
     upgradeCost(level) {
@@ -244,9 +244,9 @@ export const SELL_REFUND = 0.6;
 
 export const WAR_CHEST = { baseCost: 320, costGrowth: 1.7, damageBonus: 0.06 } as const;
 export const BALLISTA_PIERCE_FALLOFF = 0.78;
-export const BALLISTA_BOSS_BONUS = 1.25;
+export const BALLISTA_BOSS_BONUS = 1.2;
 export const STORM_CHAIN_RADIUS = 130;
-export const STORM_CHAIN_FALLOFF = 0.86;
+export const STORM_CHAIN_FALLOFF = 0.90;
 
 // Player bounds inside the world (keeps the rider from riding over HUD / gate art).
 export const PLAYER_BOUNDS = { minX: 26, maxX: 514, minY: 104, maxY: 852 };

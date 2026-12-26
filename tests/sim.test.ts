@@ -192,8 +192,8 @@ describe('economy, towers and boons', () => {
     state.crownHp = 10;
     for (let i = 0; i < 10; i++) applyBoon(state, 'iron_crown');
     expect(state.boons.iron_crown).toBe(4);
-    expect(state.crownMaxHp).toBe(PLAYER.maxHp + 16);
-    expect(state.crownHp).toBe(Math.min(state.crownMaxHp, 26));
+    expect(state.crownMaxHp).toBe(PLAYER.maxHp + 20);
+    expect(state.crownHp).toBe(Math.min(state.crownMaxHp, 30));
     expect(applyBoon(state, 'not_a_boon')).toBe(false);
     const rolled = rollBoons(state, 3);
     expect(rolled.every((r) => (state.boons[r.def.id] ?? 0) <= r.def.maxStacks)).toBe(true);
@@ -544,7 +544,7 @@ describe('boon behaviour', () => {
     moving.player.fireCd = 0;
     applyBoon(moving, 'royal_steed');
     step(moving, { moveX: 1, moveY: 0, aimX: 1, aimY: 0, aimActive: true }, 1 / 60);
-    expect(moving.bolts[0].damage).toBeCloseTo(PLAYER.boltDamage * 1.6);
+    expect(moving.bolts[0].damage).toBeCloseTo(PLAYER.boltDamage * 1.75);
   });
 
   it('Giant Slayer increases tower damage against elites', () => {

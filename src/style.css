@@ -1630,3 +1630,36 @@ button, a { touch-action: manipulation; }
   }
 }
 .build-body { gap: 12px; }
+
+/* --- Round-2 review polish ------------------------------------------------ */
+.btn-sell:focus-visible {
+  outline: 3px solid #8ff0ff;
+  outline-offset: 2px;
+}
+.btn-sell:focus-visible small { color: #e6fbff; }
+
+/* Keep the smallest captions legible on phones */
+.warchest-btn-cap { font-size: 11.5px; letter-spacing: 0.6px; }
+.btn-sell small { font-size: 11.5px; letter-spacing: 0.7px; }
+.end-stat span { font-size: 11.5px; letter-spacing: 0.7px; }
+#shell.is-small .end-stat span { font-size: 12.5px; letter-spacing: 0.5px; }
+.end-score-cap { font-size: 12.5px; }
+.decree-rarity { font-size: 11.5px; letter-spacing: 0.8px; }
+#shell.is-small .decree-rarity { font-size: 12.5px; }
+.crown-meter-label { font-size: 12.5px; }
+.wave-cap { font-size: 11px; }
+.wrath-label { font-size: 11.5px; letter-spacing: 0.5px; }
+
+/* Dim the rest of the pause sheet while a destructive confirmation is open */
+.pause-sheet.is-confirming > :not(#pause-confirm) { opacity: 0.38; }
+
+/* Compact phones: lift the last few small controls further above 24px AA */
+#shell.is-small .icon-btn { width: 60px; height: 60px; font-size: 24px; }
+#shell.is-small .sheet-close,
+#shell.is-small .sheet-close-inline { width: 60px; height: 60px; font-size: 24px; }
+#shell.is-small .btn-small { min-height: 58px; }
+#shell.is-small .hero-choice { min-height: 60px; }
+#shell.is-small .btn-cta { min-height: 84px; }
+#shell.is-small .pause-grid .btn { min-height: 64px; }
+#shell.is-small #btn-quit { min-height: 58px; }
+#shell.is-small .pause-confirm-actions .btn { min-height: 60px; }

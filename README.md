@@ -41,10 +41,10 @@ The rider fires automatically at the most threatening monster in range. Manual a
 | --- | --- | --- |
 | **Archer Nest** | 35 | Cheap, fast single-target arrows. Fires two arrows per volley at level 5. |
 | **Flame Cauldron** | 45 | Wide enough to cover the road; burns every enemy packed inside its radius. Melts swarms, so pair it with boss-killers. |
-| **Ballista** | 70 | Long-range piercing line shots (4–6 targets) with falloff per target; +25% damage to elites and bosses. |
-| **Storm Spire** | 70 | Chain lightning that jumps through dense columns; shines against tightly packed hordes. |
+| **Ballista** | 70 | Long-range piercing line shots (4–6 targets) with falloff per target; +20% damage to elites and bosses. |
+| **Storm Spire** | 60 | Long-range chain lightning that jumps through dense columns (4–6 targets, strong falloff); shines against packed hordes and holds its own on bosses. |
 
-Each tower has five levels with visible stat growth and art changes (cards in the build sheet show range, damage and attack rate; hover or press a card to preview its range ring on the road). Selling refunds 60% of everything invested in that tower. Your first 35 coins are enough for an Archer Nest immediately.
+Each tower has five levels with visible stat growth and art changes (cards in the build sheet show RANGE, DPS and RATE chips; hover a card on desktop to preview its range ring on the road). Selling refunds 60% of everything invested in that tower. Your first 35 coins are enough for an Archer Nest immediately.
 
 ### Monsters
 
@@ -121,7 +121,7 @@ npm run simulate -- --policy balanced --no-boons --seeds 8
 npm run simulate -- --seeds 1 --telemetry   # per-wave leaks / coins / timing
 ```
 
-Current targets: `balanced` clears most runs (≈8–9/10) with real damage and occasional leaks; a completely stationary rider (`--movement zero`) wins far less; skipping boons or upgrades fails; no single-tower spam build beats the balanced plan. Most tuning lives in `src/game/defs.ts` and `src/game/waves.ts`; see `AGENTS.md` for a full list of knobs.
+Current snapshot (12 seeds): `balanced` wins 10/12 at avg final HP ~14 in ~10.7 min; a completely stationary rider (`--movement zero`) wins only 4/12 with more than twice the leaks; `--no-boons` fails 0/12; all-Ballista 3/12, all-Flame 0/12, all-Archer 0/12, and all-Storm ties the mixed plan at 10/12. The scripted balanced plan uses all four tower types (2 Flame, 3 Storm, 2 Ballista + starter Archer). Most tuning lives in `src/game/defs.ts` and `src/game/waves.ts`; see `AGENTS.md` for a full list of knobs.
 
 ### Debug tools
 

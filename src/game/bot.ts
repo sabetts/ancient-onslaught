@@ -31,6 +31,8 @@ export interface BotOptions {
   noWrath?: boolean;
   movement?: MovementMode;
   boonPriority?: string[];
+  /** Optional override for planned tower purchases (custom build tests). */
+  plan?: Array<{ pad: number; kind: TowerKey }>;
   onEvent?: (e: SimEvent, state: GameState) => void;
   onWaveCleared?: (wave: number, state: GameState) => void;
   maxSeconds?: number;
@@ -71,10 +73,10 @@ function planFor(policy: BotPolicy): Array<{ pad: number; kind: TowerKey }> {
     case 'balanced':
       return [
         { pad: 1, kind: 'flame' },
-        { pad: 2, kind: 'archer' },
+        { pad: 2, kind: 'storm' },
         { pad: 3, kind: 'storm' },
         { pad: 4, kind: 'ballista' },
-        { pad: 5, kind: 'archer' },
+        { pad: 5, kind: 'ballista' },
         { pad: 6, kind: 'flame' },
         { pad: 7, kind: 'storm' },
       ];
@@ -107,9 +109,9 @@ export function botChooseBoon(state: GameState, priority = BOON_PRIORITY): strin
   return choices[0].def.id;
 }
 
-function botSpend(state: GameState, policy: BotPolicy): void {
+function botSpend(state: GameState, policy: BotPolicy, planOverride?: Array<{ pad: number; kind: TowerKey }>): void {
   if (policy === 'no_towers') return;
-  const plan = planFor(policy);
+  const plan = planOverride ?? planFor(policy);
   const noUpgrades = policy === 'no_upgrades';
   let guard = 0;
   while (guard++ < 80) {
@@ -192,6 +194,7 @@ export function runBot(seed: number, opts: BotOptions = {}): { state: GameState;
   const stopAfter = opts.stopAfterWave ?? (opts.endless ? 999 : FINAL_WAVE);
   const maxSeconds = opts.maxSeconds ?? 60 * 60;
   const state = createGame(seed);
+  const customPlan = opts.plan;
   const dt = 1 / 60;
   let t = 0;
   let finished = false;
@@ -247,7 +250,7 @@ export function runBot(seed: number, opts: BotOptions = {}): { state: GameState;
       }
     }
 
-    botSpend(state, policy);
+    botSpend(state, policy, customPlan);
     drain();
 
     if (!opts.noWrath && state.wrath.meter >= 100 && state.wrath.active <= 0) {

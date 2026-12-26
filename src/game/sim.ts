@@ -21,7 +21,7 @@ import { buildWaveQueue, type SpawnOrder } from './waves';
 // Types
 // ---------------------------------------------------------------------------
 
-export type DamageSource = 'player' | 'tower' | 'splash' | 'wrath';
+export type DamageSource = 'player' | 'tower' | 'splash' | 'wrath' | 'detonate';
 
 export interface InputFrame {
   moveX: number;
@@ -510,8 +510,8 @@ export function applyBoon(state: GameState, id: string): boolean {
   if (before >= def.maxStacks) return false;
   state.boons[id] = before + 1;
   if (id === 'iron_crown') {
-    state.crownMaxHp += 4;
-    state.crownHp = Math.min(state.crownMaxHp, state.crownHp + 4);
+    state.crownMaxHp += 5;
+    state.crownHp = Math.min(state.crownMaxHp, state.crownHp + 5);
   }
   state.hudDirty = true;
   emit(state, { type: 'boonChosen', id });
@@ -682,6 +682,7 @@ function updateWave(state: GameState, dtReal: number, dt: number): void {
         elite: next.elite,
         boss: next.boss,
         wave: w.number,
+        dist: next.headStart,
       });
     }
     if (w.queueIndex >= w.queue.length) w.phase = 'clearing';
@@ -792,7 +793,7 @@ function spawnEnemy(state: GameState, kind: EnemyKey, opts: SpawnOpts = {}): Ene
     boss,
     summoned: !!opts.summoned,
     ownerBossId: opts.ownerBossId ?? null,
-    gateDmg: def.gateDamage + (elite ? 2 : 0),
+    gateDmg: def.gateDamage + (elite ? 1 : 0),
     coinValue: def.coins * enemyCoinScale(wave) * (elite ? 2.5 : 1),
     scoreValue: def.score * waveScoreScale(wave) * (elite ? 3 : 1),
     wrathValue: def.wrath * (elite ? 2 : 1),
@@ -838,7 +839,7 @@ function updatePlayer(state: GameState, input: InputFrame, dt: number): void {
   let my = input.moveY;
   const ml = Math.hypot(mx, my);
   if (ml > 1) { mx /= ml; my /= ml; }
-  const speedMul = 1 + 0.12 * boonStacks(state, 'royal_steed');
+  const speedMul = 1 + 0.15 * boonStacks(state, 'royal_steed');
   const speed = PLAYER.moveSpeed * speedMul;
   p.vx = mx * speed;
   p.vy = my * speed;
@@ -910,7 +911,7 @@ function firePlayerVolley(state: GameState, baseAngle: number, target: Enemy | n
       vy: Math.sin(angle) * speed,
       speed,
       angle,
-      damage: PLAYER.boltDamage * Math.pow(1.25, boonStacks(state, 'keen_edge')) * warChestMult(state) * (p.moving ? 1 + 0.45 + 0.15 * boonStacks(state, 'royal_steed') : 1),
+      damage: PLAYER.boltDamage * Math.pow(1.25, boonStacks(state, 'keen_edge')) * warChestMult(state) * (p.moving ? 1 + 0.45 + 0.30 * boonStacks(state, 'royal_steed') : 1),
       mult: 1,
       bouncesLeft: 2 * boonStacks(state, 'seeker_bolts'),
       homingId: target ? target.id : null,
@@ -1448,7 +1449,7 @@ function killEnemy(state: GameState, enemy: Enemy, source: DamageSource): void {
   }
 
   // Wrath charge (kills caused by Wrath itself do not recharge it).
-  if (source !== 'wrath' && state.wrath.active <= 0) {
+  if (source !== 'wrath' && source !== 'detonate' && state.wrath.active <= 0) {
     const gain = enemy.wrathValue * Math.pow(1.25, boonStacks(state, 'war_drums'));
     state.wrath.meter = Math.min(WRATH_MAX, state.wrath.meter + gain);
   }
@@ -1457,7 +1458,9 @@ function killEnemy(state: GameState, enemy: Enemy, source: DamageSource): void {
     state.bossesKilled += 1;
     // The death of a boss detonates every add it summoned.
     const adds = state.enemies.filter((e) => !e.dead && e.summoned && e.ownerBossId === enemy.id);
-    for (const add of adds) killEnemy(state, add, 'wrath');
+    // Only a Crownfire boss kill counts as Crownfire for the adds it detonates.
+    const addSource: DamageSource = source === 'wrath' ? 'wrath' : 'detonate';
+    for (const add of adds) killEnemy(state, add, addSource);
     emit(state, {
       type: 'bossKilled', id: enemy.id, kind: enemy.kind, x: enemy.x, y: enemy.y,
       name: ENEMIES[enemy.kind].name,

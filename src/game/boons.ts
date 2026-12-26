@@ -18,11 +18,11 @@ export const BOONS: BoonDef[] = [
     describe: (s) => `Your volley fires ${1 + s} royal bolts instead of 1.`,
   },
   {
-    id: 'keen_edge', name: 'Keen Edge', icon: 'sword', rarity: 'common', maxStacks: 4,
+    id: 'keen_edge', name: 'Keen Edge', icon: 'sword', rarity: 'common', maxStacks: 3,
     describe: (s) => `+${Math.round((Math.pow(1.25, s) - 1) * 100)}% rider bolt damage.`,
   },
   {
-    id: 'rapid_reload', name: 'Rapid Reload', icon: 'bolt', rarity: 'common', maxStacks: 4,
+    id: 'rapid_reload', name: 'Rapid Reload', icon: 'bolt', rarity: 'common', maxStacks: 3,
     describe: (s) => `Fire ${Math.round((1 / Math.pow(0.82, s) - 1) * 100)}% faster from the saddle.`,
   },
   {
@@ -35,11 +35,11 @@ export const BOONS: BoonDef[] = [
   },
   {
     id: 'royal_steed', name: 'Royal Steed', icon: 'horse', rarity: 'common', maxStacks: 3,
-    describe: (s) => `+${s * 12}% riding speed and +${s * 15}% bonus bolt damage while moving.`,
+    describe: (s) => `+${s * 15}% riding speed and +${s * 30}% bonus bolt damage while moving.`,
   },
   {
     id: 'iron_crown', name: 'Iron Crown', icon: 'crown', rarity: 'common', maxStacks: 4,
-    describe: (s) => `+${4 * s} max Crown HP. Restore 4 now.`,
+    describe: (s) => `+${5 * s} max Crown HP. Restore 5 now.`,
   },
   {
     id: 'golden_touch', name: 'Golden Touch', icon: 'coin', rarity: 'common', maxStacks: 4,
@@ -63,7 +63,7 @@ export const BOONS: BoonDef[] = [
   },
   {
     id: 'giant_slayer', name: 'Giant Slayer', icon: 'skull', rarity: 'uncommon', maxStacks: 2,
-    describe: (s) => `+${Math.round((Math.pow(1.2, s) - 1) * 100)}% damage from all sources to elites and bosses.`,
+    describe: (s) => `+${Math.round((Math.pow(1.2, s) - 1) * 100)}% tower and rider damage to elites and bosses.`,
   },
 ];
 

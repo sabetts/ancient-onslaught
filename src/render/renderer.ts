@@ -445,7 +445,8 @@ export class Renderer {
         this.addShake(0.6);
         this.flashColor = '#ff3b3b';
         this.flashAlpha = Math.max(this.flashAlpha, 0.16);
-        const p = ROAD.pointAt(8);
+        // Bosses enter 320px down the road, so the spawn burst belongs there.
+        const p = ROAD.pointAt(320);
         this.addRing(p.x, p.y, 20, 140, 0.7, '#ff5d4a', 6);
         this.burst(p.x, p.y, 26, ['#ff5d4a', '#ffb347', '#2a1a33'], { speed: [40, 230], size: [2, 6], life: [0.4, 0.9], gravity: 100 });
         break;

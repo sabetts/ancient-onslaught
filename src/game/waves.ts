@@ -59,7 +59,7 @@ export function buildWaveQueue(wave: number, rng: RNG): SpawnOrder[] {
     ogres = Math.max(0, ogres + (bossWave ? 0 : Math.floor(Math.max(0, wave - 11) / 4)));
     for (let i = 0; i < ogres; i++) {
       const t = 3.5 + ((duration - 5) * (i + rng.range(0.1, 0.9))) / Math.max(1, ogres);
-      add(t, 'ogre');
+      add(t, 'ogre', false, false, 160);
     }
   }
 
@@ -76,7 +76,7 @@ export function buildWaveQueue(wave: number, rng: RNG): SpawnOrder[] {
   if (wave >= 6) {
     const eliteOgres = bossWave ? (wave >= 12 ? 1 : 0) : Math.floor((wave - 2) / 4);
     for (let i = 0; i < Math.min(5, eliteOgres); i++) {
-      add(Math.min(duration - 2.6, 5 + i * 2.6 + rng.range(0, 0.9)), 'ogre', true);
+      add(Math.min(duration - 2.6, 5 + i * 2.6 + rng.range(0, 0.9)), 'ogre', true, false, 300);
     }
   }
   if (wave >= 7) {
