@@ -1,0 +1,5 @@
+node_modules/
+tools/out/
+qa-artifacts/
+*.log
+.DS_Store
