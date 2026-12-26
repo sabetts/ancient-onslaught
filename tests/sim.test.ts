@@ -585,6 +585,43 @@ describe('boon behaviour', () => {
   });
 });
 
+describe('damage source attribution', () => {
+  it('non-Crownfire boss kills detonate adds without the Crownfire coin bonus or Wrath recharge', () => {
+    const state = createGame(600);
+    quietIntermission(state);
+    state.towers = [];
+    state.pads.forEach((p) => { p.towerId = null; });
+    applyBoon(state, 'golden_touch');
+    const d = 2160;
+    const pt = ROAD.pointAt(d);
+    state.player.x = pt.x; state.player.y = pt.y; state.player.fireCd = 0;
+    const boss = debugSpawn(state, 'broodmother', { dist: d + 10 });
+    boss!.baseSpeed = 0; boss!.hp = 1; boss!.maxHp = 1;
+    const add = debugSpawn(state, 'ghoul', { dist: d - 10, summoned: true, ownerBossId: boss!.id });
+    add!.baseSpeed = 0; add!.hp = 9999; add!.maxHp = 9999;
+    const coinsBefore = state.coins;
+    const events: ReturnType<typeof drainEvents> = [];
+    for (let i = 0; i < 240 && !boss!.dead; i++) {
+      step(state, EMPTY_INPUT, 1 / 60);
+      events.push(...drainEvents(state));
+    }
+    // Let the death explosion + any residual bolt resolve, then inspect events.
+    for (let i = 0; i < 30; i++) { step(state, EMPTY_INPUT, 1 / 60); events.push(...drainEvents(state)); }
+    expect(boss!.dead).toBe(true);
+    expect(add!.dead).toBe(true);
+    const bossKill = events.find((e) => e.type === 'enemyKilled' && e.kind === 'broodmother');
+    const addKill = events.find((e) => e.type === 'enemyKilled' && e.kind === 'ghoul');
+    expect(bossKill && bossKill.type === 'enemyKilled' ? bossKill.source : '').toBe('player');
+    expect(addKill && addKill.type === 'enemyKilled' ? addKill.source : '').toBe('detonate');
+    // Golden Touch applies to both, but the +50% Crownfire bonus only to true Crownfire kills.
+    const addCoins = addKill && addKill.type === 'enemyKilled' ? addKill.coins : 0;
+    expect(addCoins).toBeCloseTo(1.25, 5);
+    // Wrath gain from the boss (9) but nothing from the detonated add.
+    expect(state.wrath.meter).toBeCloseTo(9, 5);
+    expect(state.coins).toBeGreaterThan(coinsBefore);
+  });
+});
+
 describe('integration', () => {
   it('a headless bot can clear the first boss wave without crashing', () => {
     const { result } = runBot(1001, { stopAfterWave: 4 });

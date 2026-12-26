@@ -24,7 +24,7 @@ The whole game ships as **one file**: [`dists/index.html`](dists/index.html). Do
 
 The rider fires automatically at the most threatening monster in range. Manual aim is an override, not a requirement.
 
-**Ride to fight:** bolts fired while you are moving deal **+45% damage** (and the Royal Steed boon adds another +15% per stack while moving). Standing still is safe-ish but far weaker — keep the horse moving.
+**Ride to fight:** bolts fired while you are moving deal **+45% damage** (and the Royal Steed boon adds another +30% per stack while moving (plus +15% speed per stack)). Standing still is safe-ish but far weaker — keep the horse moving.
 
 ### The loop
 
@@ -44,7 +44,7 @@ The rider fires automatically at the most threatening monster in range. Manual a
 | **Ballista** | 70 | Long-range piercing line shots (4–6 targets) with falloff per target; +20% damage to elites and bosses. |
 | **Storm Spire** | 60 | Long-range chain lightning that jumps through dense columns (4–6 targets, strong falloff); shines against packed hordes and holds its own on bosses. |
 
-Each tower has five levels with visible stat growth and art changes (cards in the build sheet show RANGE, DPS and RATE chips; hover a card on desktop to preview its range ring on the road). Selling refunds 60% of everything invested in that tower. Your first 35 coins are enough for an Archer Nest immediately.
+Each tower has five levels with visible stat growth and art changes (cards in the build sheet show RANGE and DPS chips; hover a card on desktop to preview its range ring on the road). Selling refunds 60% of everything invested in that tower. Your first 35 coins are enough for an Archer Nest immediately.
 
 ### Monsters
 

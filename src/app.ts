@@ -838,7 +838,7 @@ export class App {
             <span class="build-card-art"><canvas data-art="${kind}"></canvas></span>
             <span class="build-card-name">${def.name}</span>
             <span class="build-card-desc">${def.blurb}</span>
-            <span class="build-card-stats"><span>RANGE ${Math.round(st.range)}</span><span>DPS ${dps.toFixed(1)}</span><span>RATE ${(1 / st.cooldown).toFixed(1)}/s</span></span>
+            <span class="build-card-stats"><span>RANGE ${Math.round(st.range)}</span><span>DPS ${dps.toFixed(1)}</span></span>
             <span class="build-card-cost">${icon('coin')}${def.cost}</span>
             ${afford ? '' : `<span class="build-card-need">NEED ${shortfall} MORE</span>`}
           </button>`;
@@ -1045,10 +1045,10 @@ export class App {
       this.selectedPad = null;
       this.previewTower = null;
       this.slowmo = 0;
-      if (this.view === 'decree') {
-        this.view = 'playing';
-        this.input.enabled = s.mode === 'playing';
-      }
+      if (this.view === 'decree') this.view = 'playing';
+      // If we were already in 'playing' (e.g. Continue Endless with every boon
+      // maxed), make sure input is enabled without disturbing held sticks/keys.
+      if (this.view === 'playing') this.input.enabled = s.mode === 'playing';
       this.updateHud(true);
       return;
     }

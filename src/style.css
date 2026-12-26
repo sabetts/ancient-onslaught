@@ -1663,3 +1663,28 @@ button, a { touch-action: manipulation; }
 #shell.is-small .pause-grid .btn { min-height: 64px; }
 #shell.is-small #btn-quit { min-height: 58px; }
 #shell.is-small .pause-confirm-actions .btn { min-height: 60px; }
+
+/* --- Round-3 visual polish: one-row stat chips + legible micro-captions --- */
+.build-card-stats { flex-wrap: nowrap; gap: 4px; }
+.build-card-stats span { padding: 2px 5px; font-size: 12px; letter-spacing: 0; }
+#shell.is-small .build-card-stats span { font-size: 13.5px; padding: 2px 4px; }
+.build-card-need { font-size: 12.5px; }
+.build-feedback { margin-bottom: 7px; }
+.warchest-btn-cap { font-size: 13px; letter-spacing: 0.4px; }
+.btn-sell small { font-size: 12.5px; letter-spacing: 0.4px; }
+#shell.is-small .warchest-btn-cap,
+#shell.is-small .btn-sell small { font-size: 14.5px; letter-spacing: 0.1px; }
+#shell.is-small .wrath-label { font-size: 13px; letter-spacing: 0.1px; }
+#shell.is-small .wave-cap { font-size: 12.5px; letter-spacing: 0.4px; }
+#shell.is-small .end-stat span { font-size: 13.5px; letter-spacing: 0.3px; }
+#shell.is-small .end-score-cap { font-size: 13px; }
+
+/* Compact build sheet on 320-class phones so even the error state fits */
+#shell.is-small .build-sheet { padding-top: 14px; padding-bottom: calc(16px + var(--safe-bottom, 0px)); }
+#shell.is-small .sheet-head { margin-bottom: 10px; }
+#shell.is-small .build-body { gap: 10px; }
+#shell.is-small .build-card { padding: 7px 8px 9px; }
+#shell.is-small .build-card-art,
+#shell.is-small .build-card-art canvas { width: 76px; height: 76px; }
+#shell.is-small .build-card-desc { min-height: 0; }
+#shell.is-small .build-feedback { margin-bottom: 4px; padding: 8px 10px; }
