@@ -53,7 +53,7 @@ export class DebugPanel {
 
   constructor(private host: DebugHost) {
     window.addEventListener('keydown', (e) => {
-      if (e.code !== 'Backquote') return;
+      if (e.code !== 'Backquote' || e.repeat) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
       e.preventDefault();

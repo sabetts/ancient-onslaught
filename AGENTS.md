@@ -1,165 +1,185 @@
 # AGENTS.md — working on Ancient Onslaught
 
-This file is for future coding agents and maintainers. Read it before changing gameplay, UI, or build tooling.
+Read this before changing gameplay, UI, or tooling.
 
 ## What this repo is
 
-A portrait, mobile-first browser game: a king/queen on horseback defends a winding road against dense hordes, builds four tower types, drafts boons, and triggers a screen-clearing Crownfire ultimate. The campaign is 20 waves with bosses every 4th wave, then optional Endless.
+A portrait, mobile-first browser game: a king or queen on horseback defends a winding road against dense hordes, builds four tower types, drafts boons ("Royal Decrees") and unleashes a screen-clearing "Crownfire" ultimate. The campaign is 20 waves with bosses every 4th wave, then optional Endless.
 
-**The deliverable is `dists/index.html`: one self-contained file.** It must run by double-clicking (`file://`), with networking disabled, with all JS, CSS and fonts inline. Tooling (npm, Vite, TypeScript, Vitest, Playwright) is dev-only.
+**The deliverable is `dists/index.html`: one self-contained file.** It must run by double-clicking (`file://`) with networking disabled, with all JS, CSS and fonts inline. npm, Vite, TypeScript, Vitest and Playwright are dev-only.
 
 ## Commands
 
 ```bash
 npm install
-npm run dev          # Vite dev server; debug panel always on
-npm run build        # tsc --noEmit && vite build -> dists/index.html
-npm test             # Vitest (tests/sim.test.ts)
-npm run simulate -- --seeds 8 --verbose   # balance bot
-npm run verify       # static single-file checks
-npx playwright install chromium           # once
-npm run qa           # Playwright E2E on the built file -> tools/out/qa/*.png
+npm run dev                                 # Vite dev server (debug panel always on)
+npm run build                               # tsc --noEmit && vite build -> dists/index.html
+npm test                                    # Vitest (tests/sim.test.ts)
+npm run simulate -- --seeds 12 --verbose    # balance bot; see tools/README.md for flags
+npm run verify                              # static single-file checks
+npx playwright install chromium             # once
+npm run qa                                  # Playwright E2E on the built file -> tools/out/qa/*.png
 ```
 
-Before claiming anything works: `npm run build && npm test && npm run verify && npm run qa`. If gameplay code changed, run `simulate` too. After gameplay changes, rebuild and commit `dists/index.html`.
+Before claiming anything works: `npm run build && npm test && npm run verify && npm run qa`. If gameplay numbers changed, run `npm run simulate` for the policies you touched. Rebuild and commit `dists/index.html` after any source change.
 
 ## Non-negotiable invariants
 
-1. **Final artifact has no runtime dependencies.** No external scripts, styles, fonts, images, audio, fetch/XHR/WebSocket, CDN, or analytics. `tools/verify-dist.mjs` and `tools/qa.mjs` enforce this. Fonts come from `@fontsource` and are inlined as woff2 data URIs. Art is procedural; audio is synthesized.
+1. **Final artifact has no runtime dependencies.** No external scripts, styles, fonts, images, audio, fetch/XHR/WebSocket, CDN, or analytics. `tools/verify-dist.mjs` and `tools/qa.mjs` enforce this. Fonts come from `@fontsource` and inline as woff2 data URIs; art is procedural; audio is synthesized.
 2. **The simulation stays pure and deterministic.** `src/game/*` must not touch DOM, Canvas, or timers. Renderer/audio/controller consume emitted `SimEvent`s. RNG is seeded (`RNG`); tests and debug tools rely on repeatable runs.
-3. **`dists/index.html` is committed.** Rebuild it whenever source changes. `dists/` contains only `index.html`.
-4. **Debug tooling stays in this repo.** Anything needed to reproduce, inspect, or automate the game lives under `tools/` or behind `?debug=1`, not in `/tmp` or personal scripts. `tools/out/` is gitignored for generated screenshots.
-5. **Overlays hidden with `.is-hidden`; runtime HUD visibility toggled via `setHudVisible`.** Don't use the `hidden` attribute; CSS display matters for flex overlays.
+3. **`dists/index.html` is committed.** `dists/` contains only `index.html`.
+4. **Debug tooling stays in this repo** under `tools/` or behind `?debug=1`. `tools/out/` is gitignored for generated screenshots.
+5. **Keep the single-file game working at every commit.** Run the full verification chain; do not leave `dists/` stale.
 
 ## Architecture at a glance
 
 ```
 src/main.ts          fonts + style imports, constructs App, attaches debug panel/surface
-src/app.ts           App class: rAF loop, view state machine, HUD, overlays, debug host impl
+src/app.ts           App class: rAF loop, view state machine, HUD, overlays, focus/inert, debug host
 src/layout.ts        540px-wide logical shell; logicalH = clamp(540*vh/vw, 960, 1280)
 src/input.ts         pointer + keyboard; floating move stick (left half), aim stick (right half)
 src/audio.ts         SoundEngine: WebAudio SFX per SimEvent + procedural battle loop
 src/icons.ts         inline SVG icon strings
 src/debug.ts         DebugHost interface + DebugPanel DOM client
-src/game/defs.ts     ALL tuning tables: PLAYER, ENEMIES, TOWERS, PAD_DEFS, boons constants, boss scaling
-src/game/path.ts     ROAD: sampled Catmull-Rom centerline, length ~2607px, pointAt(dist), tangentAt(dist)
+src/game/defs.ts     ALL tuning tables: PLAYER, ENEMIES, TOWERS, PAD_DEFS, WAR_CHEST, boss scaling
+src/game/path.ts     ROAD: sampled Catmull-Rom centerline, length ~2607px
 src/game/waves.ts    buildWaveQueue(wave, rng): sorted spawn plan
-src/game/boons.ts    BOONS + rollBoonChoices (weighted, no replacement, respects max stacks)
+src/game/boons.ts    BOONS + weighted rollBoonChoices (respects max stacks)
 src/game/rng.ts      mulberry32 RNG
-src/game/sim.ts      createGame, step, actions (buildTower/upgradeTower/sellTower/applyBoon/triggerWrath),
-                     events, debug helpers (debugSpawn/debugKillAll/debugAddCoins/debugLose)
-src/game/bot.ts      headless auto-player used by simulate.ts and one integration test
-src/render/          background.ts (cached battlefield), sprites.ts (cached enemies + riders),
-                     towerArt.ts (vector tower art + icons), renderer.ts (draw + FX + screen overlays)
+src/game/sim.ts      createGame, step, actions (buildTower/upgradeTower/sellTower/buyWarChest/
+                     applyBoon/triggerWrath), events, debug helpers
+src/game/bot.ts      deterministic auto-player used by tools/simulate.ts and integration tests
+src/render/          background.ts, sprites.ts, towerArt.ts, renderer.ts (draw + FX)
 src/style.css        all DOM UI
-index.html           page skeleton with HUD/overlays/debug panel markup
+index.html           page skeleton: HUD, overlays, debug panel, safe-area probe
+tests/sim.test.ts    Vitest simulation tests
+tools/               qa.mjs, verify-dist.mjs, simulate.ts, README.md (debug guide)
 ```
 
-### Frame / view lifecycle (src/app.ts)
+## Run flow and view state (src/app.ts)
 
-- `view: 'title' | 'playing' | 'build' | 'decree' | 'paused' | 'end'`.
-- Only `playing` steps the sim. Build, decree, pause, help and end freeze it.
-- `beginRun()` creates a `GameState`. With `starterDecree` (normal runs) it calls `openDecree('starter')`; sim is paused until a card is picked. Debug runs skip the starter decree and first-run hints.
-- After every sim step / action, call `flushEvents()`: drains `state.events`, forwards to renderer and audio, then `processEvents()` (slow-mo triggers, boss decree, victory/defeat overlays).
-- Wave clear: `SimEvent.waveCleared {wave, boss, bonus, perfect}`. Boss waves set `pendingBossDecree` and open a decree once the event batch finishes. Wave 20 (non-endless) emits `victory`; if a `waveCleared` happened in the same batch the pending decree is remembered as `pendingVictoryBoon` and shown after **Continue Endless**. Endless boss waves (24, 28, …) behave like normal boss waves.
-- `state.timeScale` is set before each step: `0.3` while `App.slowmo > 0` (Crownfire / boss-kill slow-mo), else `1`. Intermission timers use real dt; Crownfire's `wrath.active` resolves on real dt and freezes normal systems.
-- Pause paths: `pauseGame()`, `resumeGame()`, `openHelp()/closeHelp()` (help overlays pause/title), `visibilitychange` auto-pauses.
+- `view: 'title' | 'playing' | 'build' | 'decree' | 'paused' | 'end'`. Only `playing` steps the sim. Build, decree, pause, help and end freeze it.
+- `beginRun()` always enters `playing` immediately. **No pre-wave starter decree.** Clearing wave 1 emits `waveCleared {wave:1, boss:false}` → `processEvents` opens the first Royal Decree (`pendingStarterDecree`), then resumes wave 2 after the pick. Boss waves (multiples of 4) open a decree after clearing. In Endless, **every** wave clear opens a decree. Wave 20 victory stores `pendingVictoryBoon`; after **Continue Endless** that decree is shown for wave 21.
+- `flushEvents()` drains `state.events` → `Renderer.handleEvents` → `Audio.handleEvents` → `processEvents` (slow-mo triggers, decrees, victory/defeat). Call it after every action or step batch.
+- `finishWave` clears `enemyShots`/`shockwaves` before intermission; there are no lingering projectiles to hit you after a wave is won. Intermission is 0.9s (regular) / 1.6s (boss).
+- `state.timeScale` is set before each step: `0.3` while `App.slowmo > 0`, else `1`. Intermission timers use real dt; Crownfire's `wrath.active` resolves on real dt and freezes normal systems. Don't set `timeScale` from sim except resets on end states / `continueEndless`.
+- Rotating a touch device into landscape while `playing` automatically calls `pauseGame()` (the pulse overlay covers a paused sheet). Returning to portrait leaves the pause sheet up. Only coarse-pointer devices get the prompt; narrow desktop windows keep playing.
+- `pauseGame()` builds owned-boon chips. Restart/Abandon require confirmation via `#pause-confirm`; `pendingDestructive` routes Escape to cancel the confirm, and Tab is scoped to the confirm while open.
+- `visibilitychange` and `window.blur` auto-pause a live run; `InputManager.onBlur` clears sticks/keys.
+
+### Overlay / focus / ghost-click rules
+
+- `showOverlay(el)` adds `.ghost-guard` (`pointer-events:none`, 280ms) to every freshly shown overlay and calls `syncModalState()`. This stops double-taps from activating buttons on a new screen. Never remove this guard for build/decree/title/pause/end.
+- `syncModalState()` sets `inert` on `#hud`, the title and every non-top overlay, remembers the top modal, and on change (`requestAnimationFrame`) moves focus to a priority control (`focusFirstIn`) if focus is outside the dialog. Overlay element IDs are kebab-case (`overlay-build`, etc.) — the `preferred` map in `focusFirstIn` must use those exact IDs and an **ordered array** of selectors (querySelector on a selector list returns DOM order, not priority order).
+- `focusableIn(root)` excludes hidden, `inert`, and non-rendered controls. The global Tab handler cycles inside `focusScope ?? topModalLayer()`.
+- `hidden` is not enough for overlays: use `.is-hidden` (`display:none !important`). HUD + modal visibility is also managed by `setHudVisible`.
+- New interactions that act on a just-rendered button (UPGRADE, WAR CHEST) must debounce via `buildLockUntil` (~260–280ms), or a double-tap buys twice.
+- `hideToast()` is called when opening build/pause/decree because `#toast` now sits outside `#hud` at z-index 70 (visible above sheets) and stale toasts must not cover new panels.
 
 ### Simulation essentials (src/game/sim.ts)
 
-- Enemies travel along `ROAD` by arc-length `dist`; `laneOffset` spreads them across the 42px half-width. `laneOffset=0` for bosses. `placeEnemy()` recomputes x/y.
-- `spawnEnemy` applies wave scaling (`enemyHpScale`, `enemySpeedScale`, `enemyCoinScale`) or `bossHpFor(wave)` for bosses; elites get 3.2× HP, ×2.5 coins, +2 gate damage and 1.22× radius.
-- `damageEnemy(enemy, amount, source)` emits `enemyHit`; `killEnemy(enemy, source)` handles combo, score, coins, Wrath gain (not during Wrath), combo milestones, boss add-chain-detonation and +2 Crown heal on boss kill. Dead entities are filtered in `cleanup()`; most systems guard `dead`.
-- `maybeFinishWave` runs after all other systems each step: requires queue exhausted and zero enemies. Clears, awards bonus, emits `waveCleared`, then either victory or advances `wave.number` and starts intermission. Pads unlock based on `wave.number >= unlockWave` (the wave number is incremented immediately after clear, so pads unlock during the intermission before their wave).
-- `MAX_ENEMIES = 320`; non-boss spawns pause when at cap, bosses always spawn. Combo window 2.3s; multiplier `1 + min(combo,200)*0.03`.
-- Boss abilities: `ogre_king` summons 4 ghouls every ~5.1s and adds a shockwave if the rider is within 185px; `broodmother` summons 3–5 spiders (enrages below 40% HP); `lich_king` fires a 5-orb fan when the rider is within 380px and teleports ahead every ~7.2s. Summoned adds have `summoned=true`, `ownerBossId`; killing the boss calls `killEnemy(..., 'wrath')` on all its live adds.
-- A regular leak damages Crown HP. A **boss leak** or Crown HP hitting 0 calls `endRun()` (mode `gameover`, `gameOver` event) even if HP remains. `godMode` short-circuits rider damage and leaks (debug only).
-- `triggerWrath` requires meter ≥ 100 and no active Wrath. It snapshots live enemies into delayed strikes (largest threats first), clears enemy projectiles/shockwaves, empties the meter. Regulars are erased; bosses take `170 + 45*wave + 12% maxHp`. Strike index resolves in `updateWrath`; normal sim is skipped while `wrath.active > 0`.
-- Boon effects are read at use-site via `boonStacks(state, id)`: twin_shot, keen_edge, rapid_reload, seeker_bolts, blast_powder, royal_steed, iron_crown (also directly modifies crownMaxHp/current on pick), golden_touch, war_drums, master_engineer, rapid_volley, winter_curse, giant_slayer.
+- **Starting coins: 35.** Pad 0 has a free Archer Nest; pads 1–7 unlock by wave per `PAD_DEFS` (see `defs.ts`). Players press `1`–`8` (or tap) to open a pad; the starter is pad 1.
+- Enemies travel along `ROAD` by arc-length `dist`; `laneOffset` spreads them across the 42px half-width. Bosses spawn at `dist = 320` (unless overridden) and walk from there.
+- Scaling: `enemyHpScale = 1 + 0.14w + 0.032w²`, `enemySpeedScale = 1 + min(0.36, 0.02w)`, `enemyCoinScale = 1 + 0.02w` (w = wave-1). Base speeds: ghoul 80, orc 54, ogre 36, hexer 46, spider 94; bosses 35/37/36. Elites (eligible: orc/ogre) get ×3.2 HP, ×2.5 coins, +2 gate damage, 1.22× radius and ×0.94 speed.
+- `bossHpFor(wave)`: `1300 * 2.0^tier` for `tier = wave/4 - 1 <= 4`, then `20800 * 1.45^(tier-4)`. Boss kills do **not** heal (Iron Crown is the heal source). Killing a boss detonates its summoned adds via `killEnemy(add, 'wrath')`.
+- `MAX_ENEMIES = 320`; non-boss spawns stall at cap, bosses always enter. `spawnEnemy` supports `dist`, `wave`, `elite`, `boss`, `summoned`, `ownerBossId`.
+- **Bolts use swept segment-circle collision** (`sweptHitT`) — never revert to endpoint-only checks (bolts tunnel small enemies at the dt cap 0.05). Ricochets (`bouncerLeft > 0`) may chain down to tiny damage; no multiplier floor, the stack count is the only limit. `Seeker Bolts` = 2 bounces per stack, ×0.7 damage per bounce.
+- **Crownfire** (`triggerWrath`) requires mode playing, meter ≥ 100, no active cast **and at least one live enemy**. During an intermission the HUD shows `HOLD` and the click explains it needs a target (no waste). Regulars are erased; bosses take `170 + 45*wave + (0.12 + 0.05*war_drums) * maxHp`. Strikes resolve on real dt; normal systems are skipped while `wrath.active > 0`.
+- **Step safety:** after `updateEnemies`/`updateEnemyShots`/`updateShockwaves`, if `state.mode !== 'playing'` (lethal hit), `step` cleans up and returns immediately. Loops also break once the mode changes. Do not emit post-mortem events after `gameOver`.
+- **Wave clear cleanup:** `maybeFinishWave` clears hostile shots, shockwaves, dead bolts/arrows before awarding the bonus. If you add new hostile projectile arrays, clear them there too.
+- `damageEnemy(state, enemy, amount, source)` applies **Giant Slayer** (+20%/stack from non-Wrath sources to elites/bosses). Player bolts get War Chest multiplier + Keen Edge, and a **moving rider bonus** `1 + 0.45 + 0.15 * royal_steed` while `player.moving` (base momentum 45%). Tower stats multiply Master Engineer × War Chest.
+- `killEnemy`: combo window 2.3s, multiplier `1 + min(combo,200)*0.03`, coins = base × 1.25^golden_touch, and ×(1 + 0.5×golden_touch stacks) if `source === 'wrath'`. Wrath gain = value × 1.25^war_drums (not for Wrath-source kills).
+- `buyWarChest(state)`: unlimited sink; `warChestCost = round(320 * 1.7^level)`, `warChestMult = 1.06^level`; emits `warChestBought`. Shown inside the build sheet for both empty pads and towers.
+- Boon mechanics use `boonStacks(state, id)` at use-site: `twin_shot` (+1 bolt, max 3), `keen_edge` (×1.25 dmg, max 4), `rapid_reload` (÷1.22 cd, max 4), `seeker_bolts` (2 bounces/stack, max 3), `blast_powder` (45% splash/stack, max 2), `royal_steed` (+12% speed and +15% moving damage/stack, max 3), `iron_crown` (+4 max/heal per stack, max 4), `golden_touch` (+25% coins and Crownfire bonus, max 4), `war_drums` (+25% charge and +5% boss max-HP smite per stack, max 2), `master_engineer` (+20% tower dmg, max 4), `rapid_volley` (+18% tower speed, max 3), `winter_curse` (×0.85 speed/stack, max 2), `giant_slayer` (+20% all non-Wrath dmg to elites/bosses, max 2).
+- Tower stats are in `defs.ts`: Archer 35c, double arrow only at L5; Flame 45c, range 110–142 (covers the road); Ballista 70c, `special` = **total targets** (4/4/5/5/6), 0.78 falloff per extra target, ×1.25 vs elites/bosses, no +1 off-by-one; Storm 70c, chain radius 130, 0.86 falloff; costs/preview honor War Chest & boon multipliers. Pad locations moved so every pad is 79–94px from the road centreline.
 
 ### Rendering (src/render)
 
-- Canvas backing store = `540 × logicalH` × `renderScale` (≤2). All drawing uses logical coordinates via `ctx.setTransform(rs,...)`.
-- World coordinates are 540×960, translated by `layout.worldOffsetY` inside the taller shell on portrait phones (extra top space for HUD, bottom for Wrath button/foreground).
-- Static world is pre-rendered in `background.ts` (`buildBackground(layout)`) per resize: grass, road, gatehouse, trees, braziers. Dynamic pads/towers/entities/FX are drawn each frame.
-- Sprites are cached at 2× in `sprites.ts` (`getSprites()`), one per enemy kind + 2-frame King/Queen riders + shadow. Enemies default to facing right and are mirrored when path tangent.x < -0.18.
-- Tower art is vector-drawn each frame in `towerArt.ts` (`drawTowerGraphic`); level pips at the base, tower-specific animation (bobbing crystal, flickering flames, archer bow, ballista recoil). `renderTowerIcon(canvas, kind, level)` reuses it for UI cards.
-- `Renderer.handleEvents(events)` turns sim events into particles, rings, beams, floating damage numbers, coins flying to HUD, banners and center call-outs. All FX are deliberately visual-only and deterministic sim never sees them.
-- Screen overlays drawn after world: red/gold flashes, hurt/low-HP vignette, wave banner, center callouts, hints, joystick rings, flying coins, top fade. DOM overlays (title/decree/build/pause/end/help) sit above the canvas.
-- **Center call-outs layout:** combo at y≈500, clear at y≈300, boss/wrath at y≈420 (relative to world offset). Combo milestones are suppressed while a wrath/boss callout is active. Keep these slots separated if you add new call-outs.
+- Canvas backing = `540 × logicalH × renderScale` (≤2); draw in logical units. World (540×960) is shifted down by `layout.worldOffsetY` inside the taller shell on portrait phones; extra top space holds HUD, extra bottom holds the Wrath button/foreground.
+- Background cached per resize (`background.ts`). Sprites cached at 2× in `sprites.ts`; enemies mirror when tangent.x < -0.18. Tower art is vector-drawn each frame (`towerArt.ts`), with `renderTowerIcon(canvas, kind, level)` reused in cards/panels.
+- `RenderUI` carries `previewTower` (build sheet preview ring on empty pads uses level-1 range of that tower; default Archer). Pads draw a numbered badge (`index+1`) for keyboard 1–8.
+- `Renderer.handleEvents` converts sim events to particles/rings/beams/floats/coins/banners/call-outs. `warChestBought` bursts gold at the last-rendered player position.
+- Call-out slots: combo y≈500, clear y≈300, boss/wrath y≈420 (relative to world offset). Combo call-outs are suppressed while a boss/wrath callout exists. Keep slots separated.
+- HUD: `updateHud()` updates crown bar/state classes, wave, coins (bump + aria-label), boss bar (compact HP formatting ≥100k via `fmtCompact`, name ellipsis, dark scrim), combo badge (≥3), Wrath button (`--wrath`, `.is-ready` only when meter full **and live enemies exist**, `.is-busy`, labels `%`/`HOLD`/`READY`/`BURN!`, dynamic aria-label). `fmtCompact` is in `app.ts`.
 
-### UI / DOM (index.html + style.css + app.ts)
+### UI / CSS / accessibility
 
-- `#shell` is 540px wide, CSS-height set to `layout.logicalH`, transform `translate(-50%,-50%) scale(scale)`. Logical px are scaled as one unit. `App.applyLayout()` updates shell height/transform, renderer, input layout, and the rotate overlay.
-- Canvas fills the shell; HUD (pointer-events:none except buttons) sits above it; overlays sit above HUD. `#overlay-help` z-index 60 > modal 40 > decree 35 > build 30 > title 20.
-- `.overlay` already sets `display:flex; flex-direction:column` — required for title/decree/build/modal alignment.
-- HUD updates via `updateHud()` each frame: crown bar/state classes, wave, coins (bump animation when increasing), boss bar (any live boss via `currentBoss`), combo badge (shown at ≥3), Wrath button (`--wrath` CSS var, `.is-ready`, `.is-busy`; labels `%` / `READY` / `BURN!`).
-- Build sheet markup is generated in `renderBuild()`: empty pad → 4 `.build-card`s (icons via `renderTowerIcon`), occupied → stats table with current → next values and upgrade/sell actions. Actions call `buildTower` / `upgradeTower` / `sellTower`, then `flushEvents()` so sounds/FX fire.
-- Decree cards are generated in `openDecree()`: 3 `.decree-card`s (rarity classes, icon medallion, description, stack pips). `chooseDecree(i)` applies the boon, flushes events, resumes play.
-- End sheet: Victory → primary **Continue Endless**, secondary **New Run**, ghost Title. Defeat → primary **Ride Again**, `.btn-end-new` hidden, ghost Title centered. Best score/wave stored in `localStorage` keys `ao_best_v1` (also `ao_settings_v1`, `ao_hints_done_v1`).
-- First-run hints: `hintsActive = !hintsDone && !debugRun`; drawn in canvas by `Renderer.drawHints` (copy switches on `App.touchMode`); retired once move+aim+build are all used or wave > 2. `toggleDebugPanel` etc. do not touch hints storage.
+- `#shell` is 540px wide, height = `layout.logicalH`, transform translate+scale. `applyLayout` also sets `--safe-top/right/bottom/left` from `#safe-probe` (env safe areas ÷ scale) and toggles `#shell.is-small` when scale < 0.66. Use `var(--safe-*)` on HUD/footer/sheet padding; don't hard-code screen edges.
+- **Viewport meta must stay `width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover`.** Removing `minimum-scale=1` makes mobile Chrome shrink-to-fit/auto-zoom the fixed shell after load (innerWidth inflated, HUD clipped). Do not add `maximum-scale=1` or `user-scalable=no`; pinch-zoom is intentional, and `.overlay`/`.sheet` allow browser panning/zoom.
+- Touch targets are ≥54 logical px for icon/close/primary buttons and ≥58 for pause-grid buttons (so ~32–40 CSS px even on 320px phones, above WCAG 2.5.8 AA). The appended "readability, safe-area, touch-target and accessibility pass" block at the end of `style.css` overrides earlier sizes; edit there or keep both in sync. `#shell.is-small` bumps body copy for 320–350px-wide phones. `.sheet`/`.decree-cards`/`.build-sheet` keep `touch-action: pan-y` and `overflow-y:auto` so small screens can scroll.
+- Build sheet: `#build-feedback` (`role=alert`) sits under the header and is visible above the sheet content; failure messages go there (no stale toasts). Cards show stats chips, cost, and a "NEED X MORE" badge with `aria-label` when unaffordable. Max-level towers render the `.tower-max` banner and a full-width sell button. Action buttons carry descriptive `aria-label`s.
+- Decree cards: title + rarity badge + description + stack pips; first card receives focus. `preferred` map of `focusFirstIn` must keep IDs right (`overlay-decree` etc.).
+- Help copy: use "Crownfire" (not Wrath) for player-facing text; mentions +45% moving damage and keys 1–8 for pads.
+- Reduced motion: `@media (prefers-reduced-motion: reduce)` disables CSS animations/transitions and keeps a static glowing `.wrath-btn.is-ready`; JS defaults shake off and `Renderer` uses a static hint pulse.
+- Title flows: Begin → wave 1 directly. Pause → Restart/Abandon open `#pause-confirm`; `YES` restarts/abandons, `NO`/Escape cancels. Pause grid has boon chips; quit/restart are separated from toggles by the confirm step.
+- Buttons over canvas: HUD has `pointer-events:none`, interactive controls re-enable it. `#toast` is a direct child of `#shell` (z-index 70, `pointer-events:none`) so it is visible above sheets; it is hidden when a new sheet opens. `#debug-panel` is z-index 120 and stays usable with sheets open.
 
 ### Input (src/input.ts)
 
-- Canvas pointer events only. On pointerdown: hit-test build pads first (`PAD_TAP_RADIUS=37`); a pending pad becomes a stick if dragged >13px, otherwise fires `onPadTap` on pointerup. Touch on left half = floating move stick; right half = aim stick. Mouse: cursor position + held left button = manual aim; pad clicks work the same via pendingPad.
-- Keyboard: WASD + arrows handled via `InputManager`; App handles `P`, `Esc`, `Space`, `M`; DebugPanel handles `` ` ``. Inputs are ignored while typing in `<input>`/`<textarea>`.
-- `InputManager.enabled` is false outside `playing`; callers `reset()`/`resetHints()` appropriately. `App` pushes `input.pads = state.pads.map(...)` each playing frame so locked pads are not tappable.
-- **Ghost-click guard:** opening the build sheet from a canvas tap must add `.ghost-guard` to `#overlay-build` for 280ms; otherwise the trailing synthetic click lands on the newly-shown overlay and instantly buys or closes it. Keep this when changing open/close logic.
+- Pointer targeting: `onPointerDown` on canvas checks pads first (`PAD_TAP_RADIUS=37`). A pending pad becomes a stick/mouse-drag if moved >13px; on pointerup it validates via `input.validatePadTap(padIndex)` **before** resetting; a rejected tap (locked pad) leaves held sticks and keys untouched. `App.validatePadTap` owns the locked-pad toast.
+- Touch on left half = move stick; right half = aim stick. Mouse: held left button aims toward cursor; pad clicks via pendingPad. `getSticks()` is read by the renderer.
+- Keyboard: `InputManager` handles WASD/arrows; `App` handles `P`/`Esc` (pause/resume/close), `Space` (Crownfire), `M` (mute), `1`–`8` (open pad), and Tab trapping. `DebugPanel` handles `` ` ``. Keydown handlers ignore `e.repeat` (except Tab) and ignore events from `<input>`/`<textarea>`/`<select>`.
+- On `window.blur`: InputManager clears keys/sticks/pendingPad/mouse; App auto-pauses if playing.
+- `preventDefault` on Space/P/Esc/digits while playing/building; opening a pad from the keyboard sets `input.usedBuild` and resets input.
 
-## Tuning knobs (where to change what)
+## Tuning knobs
 
-| Want to change | File / symbol |
+| What | Where |
 | --- | --- |
-| Rider speed, HP, fire rate, bolt dmg/speed/range, i-frames | `PLAYER` in `src/game/defs.ts` |
-| Enemy base stats, coin/score/Wrath values, colours | `ENEMIES` in `defs.ts` |
-| Wave HP/speed/coin scaling, boss HP growth | `enemyHpScale`, `enemySpeedScale`, `enemyCoinScale`, `bossHpFor` |
-| Boss cycle / titles | `BOSS_ORDER`, `bossKeyForWave`, `bossTitle` in `defs.ts` |
-| Tower costs/stats/upgrade costs/level text | `TOWERS` (`stats(level)`, `upgradeCost(level)`, `specialValue`) |
-| Build pads, unlock waves, starter tower | `PAD_DEFS` |
+| Rider speed/HP/fire interval/bolt damage/range/i-frames | `PLAYER` in `defs.ts` |
+| Base enemy stats, coins, score, wrath values, colours | `ENEMIES` in `defs.ts` |
+| HP/speed/coin wave scaling, boss HP curve | functions in `defs.ts` |
+| Boss cycle / titles | `BOSS_ORDER`, `bossKeyForWave`, `bossTitle` |
+| Starting coins | `createGame` in `sim.ts` (`coins`, `totalCoins` = 35) |
+| Tower costs/stats/upgrade costs | `TOWERS` in `defs.ts` |
+| Global build/target caps (pierce falloff, boss bonus, chain radius/falloff) | `BALLISTA_*`, `STORM_*` constants in `defs.ts` |
+| War Chest cost/growth/bonus | `WAR_CHEST` in `defs.ts` |
+| Pads, unlock waves, starter tower | `PAD_DEFS` in `defs.ts` |
 | Sell refund | `SELL_REFUND` (0.6) |
-| Boon text/stack caps/odds/effects | `BOONS` in `boons.ts` (text/odds) + use-sites in `sim.ts` (numbers) |
-| Wave composition, pack size, elites, boss timing | `buildWaveQueue` in `waves.ts` |
-| Combo window & milestones | `COMBO_WINDOW`, `COMBO_MILESTONES` in `defs.ts` |
-| Crownfire damage/cadence | `WRATH_BOSS_BASE`, `WRATH_BOSS_PER_WAVE`, per-kill `wrathValue`, `triggerWrath` |
-| HUD/banner/callout look | `src/render/renderer.ts` `draw*` methods |
-| Sprite art | `src/render/sprites.ts`; tower art in `towerArt.ts`; world in `background.ts` |
-| Sounds & music | `src/audio.ts` |
-| CSS/layout/copy | `src/style.css`, `index.html`, `src/app.ts` |
+| Boon text/caps/odds | `boons.ts`; numeric effects at use-sites in `sim.ts` |
+| Wave composition, spawn timings, pack sizes, elites, boss spawn time | `buildWaveQueue` in `waves.ts` |
+| Combo window/milestones | `COMBO_WINDOW`, `COMBO_MILESTONES` in `defs.ts` |
+| Crownfire boss damage and per-kill charge | `WRATH_BOSS_*` in `defs.ts`, `enemy.wrathValue`, `updateWrath` |
+| Intermission lengths | `maybeFinishWave` (0.9 / 1.6) |
+| HUD/banner/callouts | `src/render/renderer.ts`, `updateHud` in `app.ts` |
+| Procedural audio | `src/audio.ts` |
 
-**Warning about flame special:** `TOWERS.flame.specialValue()` returns `'All in range'`; `renderBuild` hides the arrow/next for stats that don't change, so don't expect numeric values there. If you add a numeric special, return a string and ensure `changed` logic still works.
+Balance baseline (12 seeds, base 1001, `--policy balanced --seeds 12`): 9/12 campaign wins, avg final HP ~9.8, leaks in ~5/12 runs, avg time ~11.0 min, losses mostly at the wave-12 Lich. `--movement zero` is clearly worse (4/12 wins, avg HP ~4.4); `--no-boons`, `--policy no_towers`, `--policy no_upgrades` fail; `all_ballista` (~40–50%), `all_storm` (~25–30%), `all_flame` (~10–20%) are weaker than balanced but can clear some seeds; Endless reaches roughly wave 30–60 depending on build (not a wall at 24). Re-run after any change; 12–20 seeds give a stable picture, 6 is noisy. Lich HP is intentionally a little above the other bosses (1450 vs 1250–1400 base) because it is the wave-12 skill check for a moving rider.
 
-Balance after edits: run `npm test`, then `npm run simulate -- --seeds 12`, and compare to the last commit. Keep `balanced` winning consistently, `no_towers` losing by mid-game, and `archer_spam` notably weaker. Time-to-clear campaign for the bot is currently ~12–14 minutes; if you want a shorter/longer human run, adjust wave duration/pack timing first.
+## Debug & QA for agents
 
-## Debug & QA workflow for agents
-
-1. To reproduce a late-game issue, open built game with `?debug=1&seed=N`, hide the panel (`toggleDebugPanel()` or `` ` ``), then use `restart`, `jumpToWave`, `addCoins`, `spawnBoss`, `fillWrath` + real click, `clearWave`, `win`, `lose` (full reference in `tools/README.md`).
-2. `tools/qa.mjs` is the canonical smoke suite. It runs real touch drags via CDP (`Input.dispatchTouchEvent`), uses mouse/keyboard on desktop, checks persistence, offline boot, landscape, FPS during a 100+ horde, and captures screenshots to `tools/out/qa/`. It relies on `dists/index.html` being freshly built.
-3. Visual changes should be reviewed by actually looking at the generated screenshots (e.g. with an image viewer), not just green checks. Capture both 390×844 mobile and 1280×800 desktop if layout changed.
-4. For balance/gameplay changes, run the bot across multiple seeds and add/adjust Vitest cases for new mechanics.
-5. Don't add binary assets. If you truly need a file, it must be inlined at build time and pass `verify-dist`.
+- Open the built file with `?debug=1&seed=N` (dev always debug). Press `` ` `` or call `toggleDebugPanel()` to hide the panel for screenshots. Full API/panel reference: `tools/README.md`.
+- `jumpToWave` clamps to 1..60 (`MAX_DEBUG_WAVE`); don't raise it without checking queue sizes (wave 999 builds ~540k spawn orders).
+- Debug revive (`debugEnsurePlaying`) resets a finished run to full Crown HP, clears enemies/projectiles/shots/shockwaves/queue and Wrath state before reviving. Debug `killAll`/`clearWave` cancel an active Crownfire first; `clearWave` resolves immediately even mid-cinematic.
+- `getDebugInfo().boss` uses the same kind-match check as HUD (`bossTitle(wave)` only when the live boss matches that wave's archetype).
+- `tools/qa.mjs` runs on the **built** file via `file://` in 5 Chromium contexts: mobile touch flow, horde stress/FPS, desktop keyboard+mouse, offline/landscape/narrow-desktop, debug revive+clear-during-Wrath. It checks: first-run hints, touch sticks, locked-pad rejection, build-card affordability/feedback, double-tap UPGRADE debounce, first decree after wave 1, pause/boon chips/confirm/help, boss → decree, Crownfire gating, victory → Endless → decree, defeat → Ride Again, quit confirm → title ghost guard, hero/settings/best persistence, no network requests, zero console/page errors, offline boot, landscape auto-pause, narrow desktop not blocked, keyboard-only build via Digit2+Enter, key-repeat guard, focus move/trap, compact horde FPS. Update it when behavior changes.
+- Visual changes: actually view screenshots (`tools/out/qa/`), including at 320×568 for small-phone readability (help scrolls, build sheet fits) and 1280×800 desktop.
+- Tests: `tests/sim.test.ts` covers gen, economy, boons, combat, wrath, end states, campaign/endless, bot integration, wave cleanup, no-target Wrath, full seeker bounces, 20fps swept collision, Ballista target strings, War Chest, Royal Steed momentum, Giant Slayer, Golden Touch Crownfire coins. Keep it pure Node (no DOM imports).
+- No binary assets. Never add remote URLs or non-inline files; `npm run verify` checks the artifact, `npm run qa` checks runtime.
 
 ## Common pitfalls
 
-- **Overlay doesn't fill / flex rules ignored:** `.overlay` must remain `display:flex; flex-direction:column`. Forgetting this collapses title/spacing (it happened once).
-- **Build sheet insta-closes on phone:** missing `.ghost-guard` (see Input).
-- **Playwright click times out on Wrath button:** it pulses via CSS transform; use touch coordinates or `{ force: true }` in QA scripts, not in app code.
-- **Hints say WASD on a touch test:** Playwright `page.click()` uses mouse pointer events; use `page.touchscreen.tap` (or CDP touch) in touch flows.
-- **HUD overlaps world on short screens:** logicalH is clamped to 960, so desktop/16:9 phones have no extra strips; HUD/buttons overlay the top/bottom edges by design. Wrath sits at bottom-right outside the gate's bounds.
-- **Enemies spawn offscreen/behind HUD:** `ROAD` starts at y≈-60; the first lane runs under the top HUD. That's intentional (they emerge from the dark forest); don't "fix" by moving the path unless you also move pads and re-run collision tests.
-- **Boss information:** boss bar label uses `bossTitle(wave)` only when the live boss matches that wave's `bossKeyForWave`; debug-spawned bosses use `ENEMIES[kind].name`. `bossTitle` adds "· Reborn" after the first cycle.
-- **Tests import sim only:** never import renderer/audio/DOM files into `tests/` (Vitest runs in Node).
-- **Title/settings persistence:** localStorage access is wrapped in try/catch for `file://` / private-mode quirks. Keep that.
-- **Out-of-date dist:** changing `src` without `npm run build` makes QA test the old code. Build first.
-- **Audio is gesture-gated:** `SoundEngine.unlock()` is called from click/tap handlers; don't create AudioContext at import time.
-- **`timeScale` and slow-mo:** the controller sets it; `step()` reads it. Don't change `state.timeScale` inside sim except resetting to 1 on end states/continueEndless.
-- **Debug + best records:** debug wins count toward local best records. That's acceptable for QA contexts (they're isolated), but don't ship debug results from manual testing as meaningful records.
+- **Mobile viewport auto-zoom:** see viewport meta rule. Without `minimum-scale=1`, HUD controls slide off-screen after load and pause taps miss.
+- **Double taps on fresh overlays/buttons:** every overlay show is ghost-guarded; UPGRADE/WAR CHEST use `buildLockUntil`. If a new button action can be repeated, add a lock or guard.
+- **Focus lands on the close button:** `querySelector` with a comma list returns DOM order; use ordered selectors in `focusFirstIn` (already fixed). Overlay IDs are kebab-case.
+- **Toasts:** `#toast` is outside HUD now; build errors use inline `#build-feedback`, not toast. Hide toasts when opening overlays.
+- **Wrath button stuck non-ready:** ready requires a live enemy; QA must wait for `enemies > 0` before checking `.is-ready`. `triggerWrath` also refuses empty roads.
+- **Locked pad resets sticks:** validation must remain before `reset()` in `InputManager.inputPadTap`.
+- **Post-death events / intermission deaths:** keep the early exits in `step` and the projectile purge in `maybeFinishWave`. New projectile systems need purge/cleanup handling.
+- **Ghost click on build sheet from canvas tap:** the auto guard in `showOverlay` is required. Do not add per-call manual guards that double-reset pointer state.
+- **Build sheet height:** it scrolls (`max-height:88%`, `touch-action:pan-y`); content grew with stats chips + War Chest. Keep `.build-body` gap and test at 320×568 + 390×844.
+- **Old numeric labels:** README/help copy references +45% move damage, 35 starting coins, tower costs 35/45/70/70, first decree after wave 1, Crownfire = no Wrath naming. Keep docs in sync when tuning.
+- **Out-of-date dist:** `npm run build` before QA; QA reads `dists/index.html` directly via file URL.
+- **Audio is gesture-gated:** `unlock()` from user gestures; Sword click/unlock on Wrath. Don't create AudioContext at import time.
+- **Reduced motion:** CSS media query and JS `settings.shake` default both matter; don't reintroduce infinite CSS animations outside the query's disable list.
+- **Debug best records:** debug wins count toward local best; QA contexts are isolated, manual debugging isn't.
 
 ## Definition of done
 
 - [ ] `npm run build` clean; `dists/index.html` rebuilt & committed.
-- [ ] `npm test` green (new mechanics have tests).
+- [ ] `npm test` green with tests for new mechanics/fixes.
 - [ ] `npm run verify` green.
-- [ ] `npm run qa` green; screenshots inspected for mobile + desktop if visuals changed.
-- [ ] `npm run simulate` run if balance touched; no degenerate `0/x` or `x/x` trivial outcomes introduced silently.
-- [ ] Debug tools/docs updated (`tools/README.md`, this file) when adding/changing debug capabilities.
-- [ ] Commit in logical units (feature / polish / tests / docs), with `dists/index.html` current in the final commit.
+- [ ] `npm run qa` green; screenshots inspected for mobile (incl. small phone when touching layout) + desktop.
+- [ ] `npm run simulate` run for affected policies when balance changed; no accidental trivial win for stationary/boonless/no-tower policies.
+- [ ] Docs updated (`README.md`, `AGENTS.md`, `tools/README.md`) when behavior/debug/controls change.
+- [ ] Committed in logical units, final commit includes current `dists/index.html`.

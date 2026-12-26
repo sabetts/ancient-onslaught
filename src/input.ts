@@ -32,6 +32,9 @@ const DRAG_START = 13;
 
 export class InputManager {
   enabled = false;
+  /** Called before a pad tap is accepted. Return false to reject without
+   *  disturbing any active sticks or keys (e.g. a locked pad). */
+  validatePadTap: (padIndex: number) => boolean = () => true;
   onPadTap: (padIndex: number) => void = () => {};
   usedMove = false;
   usedAim = false;
@@ -234,6 +237,9 @@ export class InputManager {
   private inputPadTap(padIndex: number): void {
     const pad = this.pads[padIndex];
     if (!pad) return;
+    // Reject locked pads before resetting, so a rejected tap never cancels a
+    // held movement stick or keyboard input.
+    if (!this.validatePadTap(padIndex)) return;
     this.usedBuild = true;
     this.reset();
     this.onPadTap(padIndex);
@@ -259,6 +265,10 @@ export class InputManager {
   private onBlur = (): void => {
     this.keys.clear();
     this.mouse.down = false;
+    this.mouse.active = false;
+    this.pendingPad = null;
+    this.moveStick = null;
+    this.aimStick = null;
   };
 
   getFrame(playerX: number, playerY: number): InputFrame {

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EMPTY_INPUT, applyBoon, buildTower, continueEndless, createGame, debugAddCoins,
+  EMPTY_INPUT, applyBoon, buildTower, buyWarChest, continueEndless, createGame, debugAddCoins,
   debugKillAll, debugLose, debugSpawn, drainEvents, padUnlocked, previewTowerStats, rollBoons,
   sellTower, step, towerAtPad, towerStats, triggerWrath, upgradeCostFor, upgradeTower,
+  warChestCost, warChestMult,
   type GameState,
 } from '../src/game/sim';
 import {
@@ -133,7 +134,7 @@ describe('economy, towers and boons', () => {
     expect(buildTower(state, 1, 'ballista')).toBe(true);
     expect(buildTower(state, 1, 'archer')).toBe(false);
     expect(buildTower(state, 0, 'archer')).toBe(false); // starter tower sits there
-    expect(state.coins).toBeCloseTo(510 - TOWERS.ballista.cost);
+    expect(state.coins).toBeCloseTo(535 - TOWERS.ballista.cost);
     const events = drainEvents(state);
     expect(events.some((e) => e.type === 'towerBuilt')).toBe(true);
   });
@@ -191,8 +192,8 @@ describe('economy, towers and boons', () => {
     state.crownHp = 10;
     for (let i = 0; i < 10; i++) applyBoon(state, 'iron_crown');
     expect(state.boons.iron_crown).toBe(4);
-    expect(state.crownMaxHp).toBe(PLAYER.maxHp + 12);
-    expect(state.crownHp).toBe(Math.min(state.crownMaxHp, 22));
+    expect(state.crownMaxHp).toBe(PLAYER.maxHp + 16);
+    expect(state.crownHp).toBe(Math.min(state.crownMaxHp, 26));
     expect(applyBoon(state, 'not_a_boon')).toBe(false);
     const rolled = rollBoons(state, 3);
     expect(rolled.every((r) => (state.boons[r.def.id] ?? 0) <= r.def.maxStacks)).toBe(true);
@@ -411,6 +412,176 @@ describe('wrath and end states', () => {
     expect(state.mode).toBe('playing');
     expect(state.wave.number).toBe(21);
     expect(state.wave.phase).toBe('intermission');
+  });
+});
+
+describe('review regressions: wave cleanup, wrath targets, projectiles, War Chest', () => {
+  it('clearing a wave removes stray enemy shots and shockwaves so intermission is safe', () => {
+    const state = createGame(500);
+    state.enemyShots.length = 0;
+    state.shockwaves.length = 0;
+    state.towers = [];
+    state.pads.forEach((p) => { p.towerId = null; });
+    state.wave.phase = 'clearing';
+    state.wave.queue = [];
+    state.wave.queueIndex = 0;
+    state.enemies = [];
+    state.crownHp = 1;
+    // Hostile projectiles parked right on the rider during the clearing tick.
+    state.enemyShots.push({ id: 9001, x: state.player.x + 200, y: state.player.y, vx: 0, vy: 0, radius: 12, damage: 1, life: 5, kind: 'hex', dead: false });
+    state.shockwaves.push({ id: 9002, x: state.player.x + 200, y: state.player.y, r: 0, maxR: 120, speed: 340, damage: 1, done: false, dead: false });
+    step(state, EMPTY_INPUT, 1 / 60);
+    expect(state.wave.number).toBe(2);
+    expect(state.enemyShots).toHaveLength(0);
+    expect(state.shockwaves).toHaveLength(0);
+    expect(state.crownHp).toBe(1);
+    for (let i = 0; i < 90; i++) step(state, EMPTY_INPUT, 1 / 60);
+    expect(state.crownHp).toBe(1);
+  });
+
+  it('Crownfire cannot be wasted when no monsters are alive', () => {
+    const state = createGame(501);
+    quietIntermission(state);
+    state.wrath.meter = 100;
+    expect(triggerWrath(state)).toBe(false);
+    expect(state.wrath.meter).toBe(100);
+    expect(state.wrath.active).toBe(0);
+    const g = debugSpawn(state, 'ghoul', {});
+    g!.dist = 300; g!.baseSpeed = 0;
+    expect(triggerWrath(state)).toBe(true);
+    expect(state.wrath.meter).toBe(0);
+  });
+
+  it('Seeker Bolts at max stacks really lands 1 + 6 hits (no hidden bounce cap)', () => {
+    const state = createGame(502);
+    quietIntermission(state);
+    state.towers = [];
+    state.pads.forEach((p) => { p.towerId = null; });
+    state.player.x = 40; state.player.y = 840; state.player.fireCd = 999;
+    state.boons.seeker_bolts = 3;
+    const mobs = [];
+    for (let i = 0; i < 7; i++) {
+      const e = debugSpawn(state, 'ghoul', {});
+      e!.dist = 1100 + i * 32; e!.laneOffset = 0; e!.baseSpeed = 0; e!.hp = 1000; e!.maxHp = 1000;
+      mobs.push(e!);
+    }
+    // First step places enemies on the road; then fire a bolt straight at mob 0.
+    step(state, EMPTY_INPUT, 1 / 60);
+    const first = mobs[0];
+    state.bolts.push({
+      id: 9003, x: first.x - 4, y: first.y, vx: 400, vy: 0, speed: 400, angle: 0,
+      damage: 5, mult: 1, bouncesLeft: 6, homingId: null, hitIds: [], life: 2, dead: false,
+    });
+    for (let i = 0; i < 240 && state.bolts.length > 0; i++) step(state, EMPTY_INPUT, 1 / 60);
+    expect(state.bolts).toHaveLength(0);
+    const damaged = mobs.filter((m) => m.hp < 1000).length;
+    expect(damaged).toBe(7);
+  });
+
+  it('swept bolt collision still hits at the 20 fps dt cap', () => {
+    const state = createGame(503);
+    quietIntermission(state);
+    state.towers = [];
+    state.pads.forEach((p) => { p.towerId = null; });
+    state.player.x = 40; state.player.y = 840; state.player.fireCd = 999;
+    const e = debugSpawn(state, 'ghoul', {});
+    e!.dist = 1000; e!.laneOffset = 0; e!.baseSpeed = 0; e!.hp = 100; e!.maxHp = 100;
+    const p = ROAD.pointAt(1000);
+    e!.x = p.x; e!.y = p.y;
+    // Starts outside the 18px collision radius and ends outside it after a
+    // 45px step, yet the segment clearly crosses the ghoul.
+    state.bolts.push({
+      id: 9004, x: p.x - 22.5, y: p.y, vx: 900, vy: 0, speed: 900, angle: 0,
+      damage: 5, mult: 1, bouncesLeft: 0, homingId: null, hitIds: [], life: 1, dead: false,
+    });
+    step(state, EMPTY_INPUT, 0.05);
+    expect(e!.hp).toBe(95);
+  });
+
+  it('Ballista target counts match its displayed special and respect pierce falloff', () => {
+    for (let lvl = 1; lvl <= 5; lvl++) {
+      const count = TOWERS.ballista.stats(lvl).special;
+      expect([4, 4, 5, 5, 6]).toContain(count);
+      expect(TOWERS.ballista.specialValue(TOWERS.ballista.stats(lvl), lvl)).toBe(`${count} targets`);
+    }
+  });
+
+  it('Royal War Chest costs grow, buffs towers and previews, and cannot be bought broke', () => {
+    const state = createGame(504);
+    quietIntermission(state);
+    const tower = towerAtPad(state, 0)!;
+    const base = towerStats(state, tower).damage;
+    expect(state.coins).toBe(35);
+    expect(buyWarChest(state)).toBe(false);
+    debugAddCoins(state, 2000);
+    expect(warChestCost(state)).toBe(320);
+    expect(buyWarChest(state)).toBe(true);
+    expect(state.warChest).toBe(1);
+    expect(warChestMult(state)).toBeCloseTo(1.06);
+    expect(towerStats(state, tower).damage).toBeCloseTo(base * 1.06);
+    expect(previewTowerStats(state, 'storm', 1).damage).toBeCloseTo(TOWERS.storm.stats(1).damage * 1.06);
+    expect(warChestCost(state)).toBe(Math.round(320 * 1.7));
+    expect(state.coins).toBeCloseTo(35 + 2000 - 320);
+    // Drain coins until the next chest is unaffordable.
+    state.coins = 10;
+    expect(buyWarChest(state)).toBe(false);
+    expect(state.warChest).toBe(1);
+  });
+});
+
+describe('boon behaviour', () => {
+  it('Royal Steed and baseline momentum boost bolts fired while moving', () => {
+    const still = createGame(510);
+    quietIntermission(still);
+    still.towers = []; still.pads.forEach((p) => { p.towerId = null; });
+    still.player.fireCd = 0;
+    step(still, { moveX: 0, moveY: 0, aimX: 1, aimY: 0, aimActive: true }, 1 / 60);
+    expect(still.bolts[0].damage).toBeCloseTo(PLAYER.boltDamage);
+
+    const moving = createGame(510);
+    quietIntermission(moving);
+    moving.towers = []; moving.pads.forEach((p) => { p.towerId = null; });
+    moving.player.fireCd = 0;
+    applyBoon(moving, 'royal_steed');
+    step(moving, { moveX: 1, moveY: 0, aimX: 1, aimY: 0, aimActive: true }, 1 / 60);
+    expect(moving.bolts[0].damage).toBeCloseTo(PLAYER.boltDamage * 1.6);
+  });
+
+  it('Giant Slayer increases tower damage against elites', () => {
+    const state = createGame(511);
+    quietIntermission(state);
+    state.towers = [];
+    state.pads.forEach((p) => { p.towerId = null; });
+    state.player.x = 40; state.player.y = 840; state.player.fireCd = 999;
+    debugAddCoins(state, 100);
+    expect(buildTower(state, 1, 'flame')).toBe(true);
+    state.towers[0].cooldown = 0;
+    applyBoon(state, 'giant_slayer');
+    const d = closestDistTo(350, 458);
+    const normal = debugSpawn(state, 'orc', {}); normal!.dist = d; normal!.laneOffset = -8; normal!.baseSpeed = 0; normal!.hp = 100000; normal!.maxHp = 100000;
+    const elite = debugSpawn(state, 'orc', { elite: true }); elite!.dist = d; elite!.laneOffset = 8; elite!.baseSpeed = 0; elite!.hp = 100000; elite!.maxHp = 100000;
+    for (let i = 0; i < 20; i++) step(state, EMPTY_INPUT, 1 / 60);
+    const lostNormal = 100000 - normal!.hp;
+    const lostElite = 100000 - elite!.hp;
+    expect(lostNormal).toBeGreaterThan(0);
+    expect(lostElite / lostNormal).toBeCloseTo(1.2, 4);
+  });
+
+  it('Golden Touch pays bonus coins on Crownfire kills', () => {
+    const state = createGame(512);
+    quietIntermission(state);
+    state.towers = []; state.pads.forEach((p) => { p.towerId = null; });
+    state.player.x = 40; state.player.y = 840; state.player.fireCd = 999;
+    applyBoon(state, 'golden_touch');
+    state.enemies.length = 0;
+    const e = debugSpawn(state, 'ghoul', {});
+    e!.dist = 500; e!.baseSpeed = 0; e!.hp = 999; e!.maxHp = 999;
+    const before = state.coins;
+    state.wrath.meter = 100;
+    expect(triggerWrath(state)).toBe(true);
+    for (let i = 0; i < 80; i++) step(state, EMPTY_INPUT, 1 / 60);
+    // 1 base coin × 1.25 (Golden Touch) × 1.5 (Crownfire bonus at 1 stack).
+    expect(state.coins - before).toBeCloseTo(1.875, 5);
   });
 });
 

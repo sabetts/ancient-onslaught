@@ -18,11 +18,11 @@ export const BOONS: BoonDef[] = [
     describe: (s) => `Your volley fires ${1 + s} royal bolts instead of 1.`,
   },
   {
-    id: 'keen_edge', name: 'Keen Edge', icon: 'sword', rarity: 'common', maxStacks: 5,
+    id: 'keen_edge', name: 'Keen Edge', icon: 'sword', rarity: 'common', maxStacks: 4,
     describe: (s) => `+${Math.round((Math.pow(1.25, s) - 1) * 100)}% rider bolt damage.`,
   },
   {
-    id: 'rapid_reload', name: 'Rapid Reload', icon: 'bolt', rarity: 'common', maxStacks: 5,
+    id: 'rapid_reload', name: 'Rapid Reload', icon: 'bolt', rarity: 'common', maxStacks: 4,
     describe: (s) => `Fire ${Math.round((1 / Math.pow(0.82, s) - 1) * 100)}% faster from the saddle.`,
   },
   {
@@ -35,23 +35,23 @@ export const BOONS: BoonDef[] = [
   },
   {
     id: 'royal_steed', name: 'Royal Steed', icon: 'horse', rarity: 'common', maxStacks: 3,
-    describe: (s) => `+${Math.round((Math.pow(1.12, s) - 1) * 100)}% riding speed.`,
+    describe: (s) => `+${s * 12}% riding speed and +${s * 15}% bonus bolt damage while moving.`,
   },
   {
     id: 'iron_crown', name: 'Iron Crown', icon: 'crown', rarity: 'common', maxStacks: 4,
-    describe: (s) => `+${3 * s} max Crown HP. Restore 3 now.`,
+    describe: (s) => `+${4 * s} max Crown HP. Restore 4 now.`,
   },
   {
     id: 'golden_touch', name: 'Golden Touch', icon: 'coin', rarity: 'common', maxStacks: 4,
-    describe: (s) => `+${Math.round((Math.pow(1.25, s) - 1) * 100)}% coins from every kill.`,
+    describe: (s) => `+${Math.round((Math.pow(1.25, s) - 1) * 100)}% coins from every kill. Crownfire kills pay +${50 * s}% extra.`,
   },
   {
-    id: 'war_drums', name: 'War Drums', icon: 'drum', rarity: 'uncommon', maxStacks: 3,
-    describe: (s) => `Crownfire charges ${Math.round((Math.pow(1.3, s) - 1) * 100)}% faster.`,
+    id: 'war_drums', name: 'War Drums', icon: 'drum', rarity: 'uncommon', maxStacks: 2,
+    describe: (s) => `Crownfire charges ${Math.round((Math.pow(1.25, s) - 1) * 100)}% faster and burns bosses for +${5 * s}% more max HP.`,
   },
   {
     id: 'master_engineer', name: 'Master Engineer', icon: 'hammer', rarity: 'uncommon', maxStacks: 4,
-    describe: (s) => `+${Math.round((Math.pow(1.2, s) - 1) * 100)}% damage from all defences.`,
+    describe: (s) => `+${Math.round((Math.pow(1.2, s) - 1) * 100)}% damage from all towers.`,
   },
   {
     id: 'rapid_volley', name: 'Rapid Volley', icon: 'volley', rarity: 'uncommon', maxStacks: 3,
@@ -62,8 +62,8 @@ export const BOONS: BoonDef[] = [
     describe: (s) => `Every monster moves ${Math.round((1 - Math.pow(0.85, s)) * 100)}% slower.`,
   },
   {
-    id: 'giant_slayer', name: 'Giant Slayer', icon: 'skull', rarity: 'uncommon', maxStacks: 3,
-    describe: (s) => `+${Math.round((Math.pow(1.25, s) - 1) * 100)}% rider damage to elites and bosses.`,
+    id: 'giant_slayer', name: 'Giant Slayer', icon: 'skull', rarity: 'uncommon', maxStacks: 2,
+    describe: (s) => `+${Math.round((Math.pow(1.2, s) - 1) * 100)}% damage from all sources to elites and bosses.`,
   },
 ];
 

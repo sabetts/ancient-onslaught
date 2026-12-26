@@ -481,6 +481,11 @@ export class SoundEngine {
         [523, 659, 880].forEach((f, i) =>
           this.sfxTone({ freq: f, type: 'triangle', dur: 0.15, gain: 0.075, delay: 0.04 + i * 0.065 }));
         break;
+      case 'warChestBought':
+        this.sfxTone({ freq: 250, freqTo: 150, type: 'triangle', dur: 0.14, gain: 0.12 });
+        [587, 740, 880, 1175].forEach((f, i) =>
+          this.sfxTone({ freq: f, type: 'triangle', dur: 0.18, gain: 0.075, delay: 0.03 + i * 0.055 }));
+        break;
       case 'towerSold':
         this.sfxTone({ freq: 600, freqTo: 320, type: 'triangle', dur: 0.14, gain: 0.07 });
         break;

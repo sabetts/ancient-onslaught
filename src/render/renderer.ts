@@ -77,6 +77,8 @@ export interface RenderUI {
   sticks: { move: StickView | null; aim: StickView | null };
   hints: HintsState | null;
   reducedShake: boolean;
+  /** Tower type whose level-1 range ring is previewed on an empty pad. */
+  previewTower: TowerKey | null;
 }
 
 const MAX_PARTICLES = 680;
@@ -138,6 +140,9 @@ export class Renderer {
   private shake = 0;
   private fireflies: Firefly[] = [];
   private fireflyTimer = 0;
+  /** Last rendered rider position (world coords), used for HUD-less event FX. */
+  private playerXHint = 270;
+  private playerYHint = 600;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -419,6 +424,17 @@ export class Renderer {
         this.addFloat(`LV ${e.level}`, pad.x, pad.y - 48, '#ffe08a', 22, { pop: true, life: 0.9 });
         break;
       }
+      case 'warChestBought': {
+        const px = this.playerXHint;
+        this.addRing(px, this.playerYHint, 12, 70, 0.55, '#ffe08a', 4);
+        this.addRing(px, this.playerYHint, 6, 44, 0.45, '#ffb347', 3);
+        this.burst(px, this.playerYHint, 22, ['#ffe08a', '#fff6d0', '#ffb347'], {
+          speed: [40, 200], size: [2, 4.6], life: [0.4, 0.85], add: true, gravity: 30, angle: -Math.PI / 2, arc: 1.7,
+        });
+        this.addFloat(`WAR CHEST LV ${e.level}`, px, this.playerYHint - 44, '#ffe08a', 24, { pop: true, life: 1.15, vy: -34 });
+        this.addShake(0.14);
+        break;
+      }
       case 'towerSold': {
         const pad = PAD_DEFS[e.padIndex];
         this.burst(pad.x, pad.y, 10, ['#9aa4be', '#5e6178', '#c7cfe2'], { speed: [30, 130], size: [2, 4.5], life: [0.3, 0.6], kind: 'shard', gravity: 180 });
@@ -611,6 +627,8 @@ export class Renderer {
     const H = layout.logicalH;
     const oy = layout.worldOffsetY;
     const dt = clamp(dtRaw, 0, 0.05);
+    this.playerXHint = state.player.x;
+    this.playerYHint = state.player.y - 6;
     this.time += dt;
     this.updateFx(dt);
     const time = this.time;
@@ -722,7 +740,7 @@ export class Renderer {
       const tower = towerAtPad(state, pad.index);
       const selected = ui.selectedPad === pad.index;
       if (unlocked && selected) {
-        const range = tower ? towerStats(state, tower).range : 142;
+        const range = tower ? towerStats(state, tower).range : TOWERS[ui.previewTower ?? 'archer'].stats(1).range;
         ctx.save();
         ctx.beginPath();
         ctx.arc(pad.x, pad.y, range, 0, 7);
@@ -736,6 +754,22 @@ export class Renderer {
         ctx.restore();
       }
       drawPadBase(ctx, pad.x, pad.y, unlocked, !!tower, tower ? TOWERS[tower.kind].glow : '#ffd05a', time, selected);
+      // Hotkey number badge (press 1–8 to open a pad from the keyboard).
+      const bx = pad.x + 19, by = pad.y - 19;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(bx, by, 8.5, 0, 7);
+      ctx.fillStyle = 'rgba(10, 10, 22, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = unlocked ? 'rgba(255, 208, 90, 0.7)' : 'rgba(160, 170, 200, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = unlocked ? '#ffe4a6' : 'rgba(205, 212, 235, 0.65)';
+      ctx.font = `800 10.5px ${BODY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(pad.index + 1), bx, by + 0.5);
+      ctx.restore();
       if (!unlocked) {
         ctx.save();
         ctx.font = `800 11px ${BODY}`;
@@ -1297,7 +1331,7 @@ export class Renderer {
   private drawHints(ctx: CanvasRenderingContext2D, state: GameState, ui: RenderUI, H: number): void {
     const hints = ui.hints;
     if (!hints) return;
-    const pulse = 0.78 + 0.22 * Math.sin(this.time * 3.6);
+    const pulse = ui.reducedShake ? 0.94 : 0.78 + 0.22 * Math.sin(this.time * 3.6);
     const pill = (text: string, cx: number, cy: number, iconKind: 'move' | 'aim' | 'tap') => {
       ctx.save();
       ctx.font = `800 14px ${BODY}`;

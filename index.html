@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#070b14" />
     <meta
@@ -15,8 +15,9 @@
   </head>
   <body>
     <div id="page-bg" aria-hidden="true"></div>
+    <div id="safe-probe" aria-hidden="true"></div>
     <div id="shell" aria-label="Ancient Onslaught game">
-      <canvas id="game" width="540" height="960"></canvas>
+      <canvas id="game" width="540" height="960" role="img" aria-label="Battlefield: a winding road from the dark forest to your palace gate, with build pads, towers, monsters and your mounted monarch.">Ancient Onslaught battlefield. Use the buttons and dialogs in the page to play.</canvas>
 
       <!-- ============================== HUD ============================== -->
       <div id="hud" class="hud is-hidden" aria-hidden="true">
@@ -31,7 +32,7 @@
           <div class="wave-pill" title="Current wave">
             <span class="wave-cap">WAVE</span><b id="wave-num">1</b>
           </div>
-          <div class="coin-pill" id="coin-pill" title="Royal coins">
+          <div class="coin-pill" id="coin-pill" title="Royal coins" role="status" aria-label="35 royal coins">
             <span class="coin-ico" data-icon="coin"></span><b id="coin-num">10</b>
           </div>
           <button id="btn-pause" class="icon-btn hud-pause" aria-label="Pause game" title="Pause (P)">
@@ -59,8 +60,9 @@
           <span class="wrath-pct" id="wrath-pct">0%</span>
         </button>
 
-        <div id="toast" class="toast is-hidden" role="status"></div>
       </div>
+
+      <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
 
       <!-- ============================ TITLE ============================== -->
       <section id="screen-title" class="overlay title-screen">
@@ -101,7 +103,7 @@
       </section>
 
       <!-- ============================ HELP =============================== -->
-      <div id="overlay-help" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="How to play">
+      <div id="overlay-help" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="How to play" tabindex="-1">
         <div class="sheet help-sheet">
           <button class="sheet-close" id="btn-help-close" aria-label="Close help"><span data-icon="close"></span></button>
           <div class="sheet-kicker">FIELD MANUAL</div>
@@ -113,19 +115,19 @@
             </div>
             <div class="help-row">
               <span class="help-ico ico-gold" data-icon="target"></span>
-              <div><b>SHOOT</b><p>Hold and drag on the right side to aim your scepter, or just focus on riding &mdash; it fires at the most dangerous monster automatically. Desktop: hold the mouse button to aim.</p></div>
+              <div><b>SHOOT</b><p>Hold and drag on the right side to aim your scepter, or let it fire at the most dangerous monster automatically. Bolts fired while you are moving hit 45% harder, so keep riding! Desktop: hold the mouse button to aim.</p></div>
             </div>
             <div class="help-row">
               <span class="help-ico ico-green" data-icon="hammer"></span>
-              <div><b>BUILD</b><p>Tap a glowing build pad and spend coins on one of four defences, then upgrade it to level 5. The battle pauses while you shop.</p></div>
+              <div><b>BUILD</b><p>Tap a glowing build pad (or press <kbd>1</kbd>&ndash;<kbd>8</kbd>) and spend coins on one of four defences, then upgrade it to level 5. The battle pauses while you shop.</p></div>
             </div>
             <div class="help-row">
               <span class="help-ico ico-red" data-icon="flame"></span>
-              <div><b>CROWN FIRE</b><p>Kills charge the Wrath meter. When the button at the bottom-right ignites, smash it to erase the horde in a storm of golden fire.</p></div>
+              <div><b>CROWN FIRE</b><p>Kills charge the Crownfire meter. When the button at the bottom-right ignites, tap it to erase the horde in a storm of golden fire. It needs a living target, so use it when the road is full.</p></div>
             </div>
             <div class="help-row">
               <span class="help-ico ico-purple" data-icon="crown"></span>
-              <div><b>RULE</b><p>You and the palace share one Crown HP pool. Monsters hitting you deal 1&ndash;2; monsters reaching the palace gate deal far more, and a boss reaching the gate ends the reign. Pick a Royal Decree at the start and after every boss. Survive 20 waves to win, then ride forever in Endless.</p></div>
+              <div><b>RULE</b><p>You and the palace share one Crown HP pool. Monsters hitting you deal 1&ndash;2; monsters reaching the palace gate deal far more, and a boss reaching the gate ends the reign. Earn a Royal Decree after wave 1, after every boss, and after every wave in Endless. Survive 20 waves to win, then ride forever.</p></div>
             </div>
           </div>
           <button class="btn btn-primary btn-block" id="btn-help-ok">GOT IT</button>
@@ -133,7 +135,7 @@
       </div>
 
       <!-- ============================ DECREE ============================= -->
-      <div id="overlay-decree" class="overlay decree-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Royal Decree">
+      <div id="overlay-decree" class="overlay decree-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Royal Decree" tabindex="-1">
         <div class="decree-head">
           <div class="decree-kicker">THE CROWN REWARDS VALOUR</div>
           <h2 class="decree-title">ROYAL DECREE</h2>
@@ -143,7 +145,7 @@
       </div>
 
       <!-- ============================ BUILD ============================== -->
-      <div id="overlay-build" class="overlay bottom-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Build defences">
+      <div id="overlay-build" class="overlay bottom-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Build defences" tabindex="-1">
         <div class="sheet build-sheet">
           <div class="sheet-head">
             <div>
@@ -152,16 +154,18 @@
             </div>
             <button class="sheet-close sheet-close-inline" id="btn-build-close" aria-label="Close build menu"><span data-icon="close"></span></button>
           </div>
+          <div id="build-feedback" class="build-feedback is-hidden" role="alert"></div>
           <div id="build-body" class="build-body"></div>
         </div>
       </div>
 
       <!-- ============================ PAUSE ============================== -->
-      <div id="overlay-pause" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Paused">
-        <div class="sheet pause-sheet">
+      <div id="overlay-pause" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Paused" tabindex="-1">
+        <div class="sheet pause-sheet" id="pause-sheet">
           <div class="sheet-kicker">THE BATTLE WAITS</div>
           <h2 class="sheet-title">PAUSED</h2>
           <div class="pause-stats" id="pause-stats"></div>
+          <div class="pause-boons" id="pause-boons"></div>
           <button class="btn btn-primary btn-block" id="btn-resume">RESUME THE CHARGE</button>
           <div class="pause-grid">
             <button class="btn btn-secondary" id="btn-pause-help"><span data-icon="info"></span><span>HOW TO PLAY</span></button>
@@ -170,11 +174,18 @@
             <button class="btn btn-secondary" id="btn-restart"><span data-icon="retry"></span><span>RESTART RUN</span></button>
           </div>
           <button class="btn btn-ghost btn-block" id="btn-quit">ABANDON TO TITLE</button>
+          <div class="pause-confirm is-hidden" id="pause-confirm" role="alertdialog" aria-modal="true" aria-label="Confirm abandon">
+            <p id="pause-confirm-text"></p>
+            <div class="pause-confirm-actions">
+              <button class="btn btn-danger" id="pause-confirm-yes">YES</button>
+              <button class="btn btn-secondary" id="pause-confirm-no">KEEP RIDING</button>
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- ============================= END =============================== -->
-      <div id="overlay-end" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Run complete">
+      <div id="overlay-end" class="overlay modal-overlay is-hidden" role="dialog" aria-modal="true" aria-label="Run complete" tabindex="-1">
         <div class="sheet end-sheet" id="end-sheet">
           <div class="end-kicker" id="end-kicker">THE REIGN ENDS</div>
           <h2 class="end-title" id="end-title">THE CROWN HAS FALLEN</h2>
@@ -203,7 +214,7 @@
         <div class="debug-body" id="dbg-body">
           <div class="dbg-row">
             <label for="dbg-wave">Wave</label>
-            <input id="dbg-wave" type="number" min="1" max="999" value="1" />
+            <input id="dbg-wave" type="number" min="1" max="60" value="1" />
             <button id="dbg-jump">GO</button>
             <button id="dbg-clearwave">Clear wave</button>
           </div>

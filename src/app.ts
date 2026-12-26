@@ -5,11 +5,11 @@ import {
   bossKeyForWave, bossTitle, isBossWave, type EnemyKey, type TowerKey,
 } from './game/defs';
 import {
-  EMPTY_INPUT, applyBoon, buildTower, continueEndless, createGame, currentBoss,
+  EMPTY_INPUT, applyBoon, buildTower, buyWarChest, continueEndless, createGame, currentBoss,
   debugAddCoins, debugKillAll, debugLose as simDebugLose, debugSpawn, drainEvents,
   ownedBoons, previewTowerStats, rollBoons, sellTower, sellValueFor, step,
-  towerAtPad, towerStats, triggerWrath, upgradeCostFor, upgradeTower,
-  type GameState, type SimEvent,
+  towerAtPad, towerStats, triggerWrath, upgradeCostFor, upgradeTower, warChestCost,
+  warChestMult, type GameState, type SimEvent,
 } from './game/sim';
 import { randomSeed } from './game/rng';
 import { ICONS, icon } from './icons';
@@ -33,6 +33,8 @@ interface Best { score: number; wave: number; }
 interface DecreeChoice { def: { id: string; name: string; icon: string; rarity: 'common' | 'uncommon' | 'rare'; maxStacks: number; describe(s: number): string }; stacksBefore: number; stacksAfter: number; }
 
 const SPEEDS = [1, 2, 4];
+const MAX_DEBUG_WAVE = 60;
+const MODALS = ['overlayHelp', 'overlayEnd', 'overlayDecree', 'overlayBuild', 'overlayPause'] as const;
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -64,6 +66,15 @@ function fmtStat(n: number): string {
 function fmtRate(cooldown: number): string {
   return `${(1 / cooldown).toFixed(2)}/s`;
 }
+/** Compact readout for very large boss health pools (late Endless). */
+function fmtCompact(n: number): string {
+  const v = Math.max(0, n);
+  if (v >= 1e12) return `${(v / 1e12).toFixed(2)}T`;
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e5) return `${(v / 1e3).toFixed(0)}K`;
+  return Math.ceil(v).toLocaleString('en-US');
+}
 
 export class App {
   private readonly $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -89,6 +100,7 @@ export class App {
   private decreeChoices: DecreeChoice[] = [];
   private decreeContext: DecreeContext = 'starter';
   private pendingBossDecree = false;
+  private pendingStarterDecree = false;
   private pendingVictoryBoon = false;
   private endShown = false;
   private lastWords: 'hp' | 'boss' = 'hp';
@@ -98,16 +110,20 @@ export class App {
   private lastCoins = -1;
   private touchMode = false;
   private nextSeed: number | null = null;
+  private previewTower: TowerKey | null = null;
+  private buildLockUntil = 0;
+  private pendingDestructive: 'restart' | 'quit' | null = null;
+  private rotateActive = false;
+  private autoPausedByRotate = false;
+  private topModal: HTMLElement | null = null;
 
   // debug
   readonly debugEnabled: boolean;
   private debugGod = false;
   private debugSpeedIndex = 0;
-  private debugHotkeyKb = false;
 
   private lastTs = 0;
   private toastTimer = 0;
-  private helpReturnView: View | null = null;
 
   // cached HUD nodes
   private crownMeter = this.$<HTMLDivElement>('crown-meter');
@@ -138,6 +154,12 @@ export class App {
   private buildKicker = this.$<HTMLElement>('build-kicker');
   private decreeCards = this.$<HTMLDivElement>('decree-cards');
   private rotateOverlay = this.$<HTMLDivElement>('rotate-overlay');
+  private buildFeedback = this.$<HTMLDivElement>('build-feedback');
+  private pauseSheet = this.$<HTMLElement>('pause-sheet');
+  private pauseConfirm = this.$<HTMLDivElement>('pause-confirm');
+  private pauseConfirmText = this.$<HTMLElement>('pause-confirm-text');
+  private pauseConfirmYes = this.$<HTMLButtonElement>('pause-confirm-yes');
+  private pauseConfirmNo = this.$<HTMLButtonElement>('pause-confirm-no');
 
   constructor() {
     this.settings = loadJson<Settings>(LS_SETTINGS, {
@@ -160,6 +182,7 @@ export class App {
     this.renderer = new Renderer(this.canvas);
     this.layout = computeLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
     this.input = new InputManager(this.canvas, this.layout);
+    this.input.validatePadTap = (i) => this.validatePadTap(i);
     this.input.onPadTap = (i) => this.onPadTap(i);
 
     this.bindDom();
@@ -210,10 +233,40 @@ export class App {
     this.layout = computeLayout(w, h, window.devicePixelRatio || 1);
     this.shell.style.height = `${this.layout.logicalH}px`;
     this.shell.style.transform = `translate(-50%, -50%) scale(${this.layout.scale})`;
+    this.shell.classList.toggle('is-small', this.layout.scale < 0.66);
+
+    // Convert CSS safe-area insets (notch / home indicator) into logical px so
+    // every HUD edge clears them even inside the scaled shell.
+    const probe = document.getElementById('safe-probe');
+    if (probe) {
+      const cs = getComputedStyle(probe);
+      const px = (v: string) => parseFloat(v) || 0;
+      const sc = this.layout.scale || 1;
+      this.shell.style.setProperty('--safe-top', `${px(cs.paddingTop) / sc}px`);
+      this.shell.style.setProperty('--safe-right', `${px(cs.paddingRight) / sc}px`);
+      this.shell.style.setProperty('--safe-bottom', `${px(cs.paddingBottom) / sc}px`);
+      this.shell.style.setProperty('--safe-left', `${px(cs.paddingLeft) / sc}px`);
+    }
+
     this.renderer.resize(this.layout);
     this.input.setLayout(this.layout);
-    const rotate = isLandscapePhone(w, h) && (this.touchMode || navigator.maxTouchPoints > 0 || w < 900);
+
+    // Only touch-first devices held sideways get the rotate prompt. A desktop
+    // browser window that happens to be short and wide keeps playing.
+    const rotate = isLandscapePhone(w, h) && window.matchMedia('(pointer: coarse)').matches;
     this.rotateOverlay.classList.toggle('is-hidden', !rotate);
+    if (rotate !== this.rotateActive) {
+      this.rotateActive = rotate;
+      if (rotate) {
+        this.autoPausedByRotate = false;
+        if (this.view === 'playing') {
+          this.pauseGame();
+          this.autoPausedByRotate = true;
+        }
+      } else {
+        this.autoPausedByRotate = false;
+      }
+    }
   }
 
   private syncSettingsUi(): void {
@@ -251,12 +304,95 @@ export class App {
     if (el && typeof el.blur === 'function') el.blur();
   }
 
-  private hideOverlay(el: HTMLElement): void { el.classList.add('is-hidden'); }
-  private showOverlay(el: HTMLElement): void { el.classList.remove('is-hidden'); }
+  // --- Overlay management, pointer guards, focus trap and inert ----------
+
+  /** Brief pointer guard so a double-tap cannot activate freshly-shown UI. */
+  private guardPointer(el: HTMLElement, ms = 280): void {
+    el.classList.add('ghost-guard');
+    window.setTimeout(() => el.classList.remove('ghost-guard'), ms);
+  }
+
+  private showOverlay(el: HTMLElement): void {
+    const wasHidden = el.classList.contains('is-hidden');
+    el.classList.remove('is-hidden');
+    if (wasHidden) this.guardPointer(el);
+    this.syncModalState();
+  }
+
+  private hideOverlay(el: HTMLElement): void {
+    el.classList.add('is-hidden');
+    this.syncModalState();
+  }
+
+  private modalLayers(): HTMLElement[] {
+    return [this.overlayHelp, this.overlayEnd, this.overlayDecree, this.overlayBuild, this.overlayPause];
+  }
+
+  private topLayer(): HTMLElement | null {
+    for (const el of this.modalLayers()) {
+      if (!el.classList.contains('is-hidden')) return el;
+    }
+    if (!this.titleScreen.classList.contains('is-hidden')) return this.titleScreen;
+    return null;
+  }
+
+  private topModalLayer(): HTMLElement | null {
+    const top = this.topLayer();
+    return top && top !== this.titleScreen ? top : null;
+  }
+
+  private focusableIn(root: HTMLElement): HTMLElement[] {
+    const nodes = root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    return Array.from(nodes).filter((el) =>
+      !el.classList.contains('is-hidden') && !el.closest('[inert]') &&
+      el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+  }
+
+  private focusFirstIn(modal: HTMLElement): void {
+    const preferred: Record<string, string[]> = {
+      'overlay-help': ['#btn-help-close'],
+      'overlay-build': ['.build-card', '[data-action="upgrade"]', '[data-action="sell"]', '[data-action="warchest"]', '#btn-build-close'],
+      'overlay-decree': ['.decree-card'],
+      'overlay-pause': ['#btn-resume'],
+      'overlay-end': ['#btn-end-primary'],
+    };
+    let target: HTMLElement | null = null;
+    for (const sel of preferred[modal.id] ?? []) {
+      target = modal.querySelector<HTMLElement>(sel);
+      if (target) break;
+    }
+    target ??= this.focusableIn(modal)[0] ?? modal;
+    target.focus({ preventScroll: true });
+  }
+
+  /** Keep focus inside the top dialog and make everything behind it inert. */
+  private syncModalState(): void {
+    const modal = this.topModalLayer();
+    const top = this.topLayer();
+    this.hud.inert = !!top;
+    this.titleScreen.inert = !!top && top !== this.titleScreen;
+    for (const el of this.modalLayers()) {
+      el.inert = !!modal && el !== modal && !el.classList.contains('is-hidden');
+    }
+    if (modal && modal !== this.topModal) {
+      this.topModal = modal;
+      const targetModal = modal;
+      window.requestAnimationFrame(() => {
+        if (this.topModal !== targetModal) return;
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !targetModal.contains(active)) this.focusFirstIn(targetModal);
+      });
+    } else if (!modal) {
+      this.topModal = null;
+    }
+  }
 
   private setHudVisible(visible: boolean): void {
     this.hud.classList.toggle('is-hidden', !visible);
     this.hud.setAttribute('aria-hidden', String(!visible));
+    this.syncModalState();
   }
 
   private bindDom(): void {
@@ -267,7 +403,7 @@ export class App {
     this.$('btn-start').addEventListener('click', () => {
       this.audio.unlock();
       this.audio.click();
-      this.beginRun(undefined, { starterDecree: true });
+      this.beginRun();
     });
     this.$('pick-king').addEventListener('click', () => this.pickHero('king'));
     this.$('pick-queen').addEventListener('click', () => this.pickHero('queen'));
@@ -281,12 +417,10 @@ export class App {
     this.$('btn-pause-help').addEventListener('click', () => this.openHelp());
     this.$('btn-pause-sound').addEventListener('click', () => this.toggleMute());
     this.$('btn-pause-shake').addEventListener('click', () => this.toggleShake());
-    this.$('btn-restart').addEventListener('click', () => {
-      this.audio.click();
-      this.hideOverlay(this.overlayPause);
-      this.beginRun(undefined, { starterDecree: true });
-    });
-    this.$('btn-quit').addEventListener('click', () => this.goTitle(true));
+    this.$('btn-restart').addEventListener('click', () => this.requestDestructive('restart'));
+    this.$('btn-quit').addEventListener('click', () => this.requestDestructive('quit'));
+    this.pauseConfirmNo.addEventListener('click', () => this.closePauseConfirm(true));
+    this.pauseConfirmYes.addEventListener('click', () => this.confirmDestructive());
 
     this.$('btn-build-close').addEventListener('click', () => this.closeBuild());
     this.overlayBuild.addEventListener('click', (e) => {
@@ -295,35 +429,62 @@ export class App {
     this.wrathBtn.addEventListener('click', () => this.handleWrathClick());
 
     this.$('btn-end-primary').addEventListener('click', () => {
+      this.audio.unlock();
       this.audio.click();
       if (this.endKind === 'victory') this.continueEndlessFlow();
-      else this.beginRun(undefined, { starterDecree: true });
+      else this.beginRun();
     });
     this.$('btn-end-new').addEventListener('click', () => {
       this.audio.click();
-      this.beginRun(undefined, { starterDecree: true });
+      this.beginRun();
     });
     this.$('btn-end-title').addEventListener('click', () => this.goTitle(true));
+
+    window.addEventListener('blur', () => {
+      this.input.reset();
+      if (this.view === 'playing') this.pauseGame();
+    });
   }
 
   private bindGlobalKeys(): void {
     window.addEventListener('keydown', (e) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
-      if (e.code === 'KeyM') {
-        if (!e.repeat) this.toggleMute();
+
+      // Tab is trapped inside whichever dialog (or confirmation) is on top.
+      if (e.key === 'Tab') {
+        const scope = this.focusScope ?? this.topModalLayer();
+        if (scope) {
+          e.preventDefault();
+          const f = this.focusableIn(scope);
+          if (!f.length) return;
+          const i = f.indexOf(document.activeElement as HTMLElement);
+          const n = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i < 0 || i === f.length - 1 ? 0 : i + 1);
+          f[n].focus();
+        }
         return;
       }
+
+      // Auto-repeat from a held key must never flip a toggle or buy things.
+      if (e.repeat) {
+        if (['Escape', 'KeyP', 'Space', 'Backquote'].includes(e.code)) e.preventDefault();
+        return;
+      }
+
+      if (e.code === 'KeyM') { this.toggleMute(); return; }
       if (this.helpOpen) {
         if (e.code === 'Escape') { e.preventDefault(); this.closeHelp(); }
         return;
       }
+      if (this.pendingDestructive) {
+        if (e.code === 'Escape') { e.preventDefault(); this.closePauseConfirm(true); }
+        return;
+      }
       if (this.view === 'playing') {
         if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); this.pauseGame(); return; }
-        if (e.code === 'Space') {
-          e.preventDefault();
-          if (!e.repeat) this.handleWrathClick();
-        }
+        if (e.code === 'Space') { e.preventDefault(); this.handleWrathClick(); return; }
+        const digit = /^(?:Digit|Numpad)([1-8])$/.exec(e.code);
+        if (digit) { e.preventDefault(); this.tryOpenPadFromKeyboard(Number(digit[1]) - 1); return; }
       } else if (this.view === 'paused') {
         if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); this.resumeGame(); }
       } else if (this.view === 'build') {
@@ -331,6 +492,8 @@ export class App {
       }
     });
   }
+
+  private focusScope: HTMLElement | null = null;
 
   private pickHero(hero: Hero): void {
     this.hero = hero;
@@ -359,7 +522,7 @@ export class App {
 
   private openHelp(): void {
     this.audio.click();
-    this.helpReturnView = this.view;
+    this.closePauseConfirm(false);
     this.helpOpen = true;
     this.showOverlay(this.overlayHelp);
   }
@@ -368,7 +531,56 @@ export class App {
     this.audio.back();
     this.helpOpen = false;
     this.hideOverlay(this.overlayHelp);
-    this.helpReturnView = null;
+  }
+
+  // --- Destructive confirmation (restart / abandon) -----------------------
+
+  private requestDestructive(kind: 'restart' | 'quit'): void {
+    if (this.view !== 'paused' || this.pendingDestructive) return;
+    this.audio.click();
+    this.pendingDestructive = kind;
+    this.pauseConfirmText.textContent = kind === 'restart'
+      ? 'Restart the run? All progress in this reign will be lost.'
+      : 'Abandon this run and return to the title screen?';
+    this.pauseConfirmYes.textContent = kind === 'restart' ? 'YES, RESTART' : 'YES, ABANDON';
+    this.pauseConfirm.classList.remove('is-hidden');
+    for (const child of Array.from(this.pauseSheet.children)) {
+      if (child !== this.pauseConfirm) (child as HTMLElement).inert = true;
+    }
+    this.focusScope = this.pauseConfirm;
+    this.pauseConfirmNo.focus({ preventScroll: true });
+  }
+
+  private closePauseConfirm(restoreFocus: boolean): void {
+    if (!this.pendingDestructive && this.pauseConfirm.classList.contains('is-hidden')) return;
+    const was = this.pendingDestructive;
+    this.pendingDestructive = null;
+    this.pauseConfirm.classList.add('is-hidden');
+    for (const child of Array.from(this.pauseSheet.children)) {
+      if (child !== this.pauseConfirm) (child as HTMLElement).inert = false;
+    }
+    this.focusScope = null;
+    if (restoreFocus && this.view === 'paused') {
+      const target = this.$<HTMLButtonElement>(was === 'quit' ? 'btn-quit' : 'btn-restart');
+      if (!target.inert) target.focus({ preventScroll: true });
+    }
+  }
+
+  private confirmDestructive(): void {
+    const kind = this.pendingDestructive;
+    if (!kind) return;
+    this.closePauseConfirm(false);
+    this.audio.click();
+    if (kind === 'restart') {
+      this.beginRun();
+    } else {
+      this.goTitle(true);
+    }
+  }
+
+  private hideToast(): void {
+    window.clearTimeout(this.toastTimer);
+    this.toastEl.classList.add('is-hidden');
   }
 
   private toast(message: string, ms = 1500): void {
@@ -386,7 +598,7 @@ export class App {
   // Run lifecycle
   // -----------------------------------------------------------------------
 
-  private beginRun(seed?: number, opts: { starterDecree?: boolean; debug?: boolean } = {}): void {
+  private beginRun(seed?: number, opts: { debug?: boolean } = {}): void {
     const chosen = seed ?? this.nextSeed ?? randomSeed();
     this.nextSeed = null;
     const state = createGame(chosen);
@@ -396,13 +608,18 @@ export class App {
     this.slowmo = 0;
     this.lastWords = 'hp';
     this.pendingBossDecree = false;
+    this.pendingStarterDecree = false;
     this.pendingVictoryBoon = false;
     this.decreeChoices = [];
     this.endKind = null;
     this.endShown = false;
     this.selectedPad = null;
+    this.previewTower = null;
+    this.buildLockUntil = 0;
     this.helpOpen = false;
     this.debugSpeedIndex = 0;
+    this.pendingDestructive = null;
+    this.closePauseConfirm(false);
     this.renderer.resetFx();
     this.input.reset();
     this.input.resetHints();
@@ -417,16 +634,13 @@ export class App {
     this.hideOverlay(this.overlayEnd);
     this.setHudVisible(true);
     this.toastEl.classList.add('is-hidden');
+    this.clearBuildFeedback();
 
     this.hintsActive = !opts.debug && !this.hintsDone;
     this.view = 'playing';
+    this.input.enabled = true;
+    this.blurActive();
     this.updateHud(true);
-    if (opts.starterDecree) {
-      this.openDecree('starter');
-    } else {
-      this.input.enabled = true;
-      this.blurActive();
-    }
   }
 
   private goTitle(withSound = false): void {
@@ -436,12 +650,16 @@ export class App {
     this.endKind = null;
     this.endShown = false;
     this.selectedPad = null;
+    this.previewTower = null;
     this.decreeChoices = [];
     this.helpOpen = false;
     this.hintsActive = false;
     this.slowmo = 0;
     this.pendingBossDecree = false;
+    this.pendingStarterDecree = false;
     this.pendingVictoryBoon = false;
+    this.pendingDestructive = null;
+    this.closePauseConfirm(false);
     this.input.enabled = false;
     this.input.reset();
     this.toastEl.classList.add('is-hidden');
@@ -463,16 +681,24 @@ export class App {
     this.view = 'paused';
     this.input.enabled = false;
     this.input.reset();
+    this.closePauseConfirm(false);
+    this.hideToast();
     const s = this.state;
     this.$('pause-stats').innerHTML =
       `WAVE <b>${s.wave.number}</b> &middot; SCORE <b>${fmtInt(s.score)}</b> &middot; KILLS <b>${fmtInt(s.kills)}</b> &middot; BOSSES <b>${s.bossesKilled}</b>`;
+    const boons = ownedBoons(s);
+    this.$('pause-boons').innerHTML = boons.length
+      ? boons.map(({ def, stacks }) =>
+        `<span class="boon-chip">${icon(def.icon)}${def.name}${stacks > 1 ? ` &times;${stacks}` : ''}</span>`).join('')
+      : '<span class="boon-chip">NO DECREES YET</span>';
     this.showOverlay(this.overlayPause);
     this.audio.back();
     this.blurActive();
   }
 
   private resumeGame(): void {
-    if (this.view !== 'paused') return;
+    if (this.view !== 'paused' || this.pendingDestructive) return;
+    this.closePauseConfirm(false);
     this.hideOverlay(this.overlayPause);
     this.view = 'playing';
     this.slowmo = 0;
@@ -486,28 +712,43 @@ export class App {
   // Build panel
   // -----------------------------------------------------------------------
 
+  /** Gate a build-pad tap; rejected taps leave held sticks and keys alone. */
+  private validatePadTap(padIndex: number): boolean {
+    const s = this.state;
+    if (!s || this.view !== 'playing') return false;
+    const pad = s.pads[padIndex];
+    if (!pad) return false;
+    if (s.wave.number < pad.unlockWave) {
+      this.audio.error();
+      this.toast(`Pad ${padIndex + 1} unlocks on wave ${pad.unlockWave}.`);
+      return false;
+    }
+    return true;
+  }
+
+  private tryOpenPadFromKeyboard(padIndex: number): void {
+    if (!this.validatePadTap(padIndex)) return;
+    this.input.usedBuild = true;
+    this.input.reset();
+    this.onPadTap(padIndex);
+  }
+
   private onPadTap(padIndex: number): void {
     const s = this.state;
     if (!s || this.view !== 'playing') return;
     const pad = s.pads[padIndex];
     if (!pad) return;
-    if (s.wave.number < pad.unlockWave) {
-      this.audio.error();
-      this.toast(`This defence pad unlocks on wave ${pad.unlockWave}.`);
-      return;
-    }
     this.selectedPad = padIndex;
+    this.previewTower = null;
+    this.buildLockUntil = 0;
+    this.clearBuildFeedback();
+    this.hideToast();
     this.view = 'build';
     this.input.enabled = false;
     this.input.reset();
     this.slowmo = 0;
     this.renderBuild();
     this.showOverlay(this.overlayBuild);
-    // A tap that opened the panel can produce a trailing synthetic click at
-    // the same screen position. Swallow it so it doesn't instantly buy or
-    // dismiss the panel on touch devices.
-    this.overlayBuild.classList.add('ghost-guard');
-    window.setTimeout(() => this.overlayBuild.classList.remove('ghost-guard'), 280);
     this.audio.click();
   }
 
@@ -515,12 +756,49 @@ export class App {
     if (this.view !== 'build') return;
     this.hideOverlay(this.overlayBuild);
     this.selectedPad = null;
+    this.previewTower = null;
+    this.clearBuildFeedback();
     this.view = 'playing';
     this.input.reset();
     this.input.enabled = true;
     this.slowmo = 0;
     this.audio.back();
     this.blurActive();
+  }
+
+  private showBuildFeedback(message: string): void {
+    this.buildFeedback.textContent = message;
+    this.buildFeedback.classList.remove('is-hidden');
+    this.buildFeedback.classList.remove('is-shake');
+    void this.buildFeedback.offsetWidth;
+    this.buildFeedback.classList.add('is-shake');
+  }
+
+  private clearBuildFeedback(): void {
+    this.buildFeedback.textContent = '';
+    this.buildFeedback.classList.add('is-hidden');
+  }
+
+  private warChestHtml(s: GameState): string {
+    const cost = warChestCost(s);
+    const afford = s.coins + 1e-6 >= cost;
+    const bonus = Math.round((warChestMult(s) - 1) * 100);
+    return `
+      <div class="warchest-row">
+        <div class="warchest-info">
+          <span class="warchest-title">ROYAL WAR CHEST <b>LV ${s.warChest}</b></span>
+          <span class="warchest-sub">+6% damage per level (now +${bonus}%) for all towers and the rider. Unlimited.</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-warchest${afford ? '' : ' cant-afford'}" data-action="warchest"
+          aria-label="Buy Royal War Chest level ${s.warChest + 1} for ${cost} coins">
+          <span class="warchest-btn-label">${icon('coin')} ${cost}</span>
+          <span class="warchest-btn-cap">WAR CHEST</span>
+        </button>
+      </div>`;
+  }
+
+  private bindWarChestButton(): void {
+    this.buildBody.querySelector<HTMLButtonElement>('[data-action="warchest"]')?.addEventListener('click', () => this.tryBuyWarChest());
   }
 
   private renderBuild(): void {
@@ -534,23 +812,35 @@ export class App {
       const cards = TOWER_ORDER.map((kind) => {
         const def = TOWERS[kind];
         const afford = s.coins + 1e-6 >= def.cost;
+        const shortfall = Math.max(1, Math.ceil(def.cost - s.coins - 1e-6));
+        const st = previewTowerStats(s, kind, 1);
         return `
-          <button type="button" class="build-card${afford ? '' : ' cant-afford'}" data-kind="${kind}" style="--accent:${def.color}">
+          <button type="button" class="build-card${afford ? '' : ' cant-afford'}" data-kind="${kind}" style="--accent:${def.color}"
+            aria-label="${def.name}, costs ${def.cost} coins. ${def.blurb}${afford ? '' : ` Need ${shortfall} more coins.`}">
             <span class="build-card-art"><canvas data-art="${kind}"></canvas></span>
             <span class="build-card-name">${def.name}</span>
             <span class="build-card-desc">${def.blurb}</span>
+            <span class="build-card-stats"><span>RNG ${Math.round(st.range)}</span><span>DMG ${fmtStat(st.damage)}</span><span>${fmtRate(st.cooldown)}</span></span>
             <span class="build-card-cost">${icon('coin')}${def.cost}</span>
+            ${afford ? '' : `<span class="build-card-need">NEED ${shortfall} MORE</span>`}
           </button>`;
       }).join('');
       this.buildBody.innerHTML = `
         <div class="build-options">${cards}</div>
-        <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins. The battle is paused while you build.</p>`;
+        ${this.warChestHtml(s)}
+        <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins. The battle is paused while you build. Hover or press a card to preview its range on the road.</p>`;
       this.buildBody.querySelectorAll<HTMLCanvasElement>('canvas[data-art]').forEach((c) => {
         renderTowerIcon(c, c.dataset.art as TowerKey, 3);
       });
       this.buildBody.querySelectorAll<HTMLButtonElement>('.build-card').forEach((btn) => {
-        btn.addEventListener('click', () => this.tryBuild(btn.dataset.kind as TowerKey));
+        const kind = btn.dataset.kind as TowerKey;
+        btn.addEventListener('click', () => this.tryBuild(kind));
+        const preview = () => { this.previewTower = kind; };
+        btn.addEventListener('pointerenter', preview);
+        btn.addEventListener('pointerdown', preview);
+        btn.addEventListener('focus', preview);
       });
+      this.bindWarChestButton();
     } else {
       const def = TOWERS[tower.kind];
       const stats = towerStats(s, tower);
@@ -585,13 +875,19 @@ export class App {
         `<span class="level-pip${i < tower.level ? ' is-filled' : ''}"></span>`).join('');
 
       const upgradeHtml = next
-        ? `<button type="button" class="btn btn-primary btn-upgrade${afford ? '' : ' cant-afford'}" data-action="upgrade">
+        ? `<button type="button" class="btn btn-primary btn-upgrade${afford ? '' : ' cant-afford'}" data-action="upgrade"
+             aria-label="Upgrade ${def.name} to level ${tower.level + 1} for ${cost} coins">
              <span>UPGRADE</span><span class="upgrade-cost">${icon('coin')}${cost}</span>
            </button>`
-        : `<div class="tower-max">${icon('star')} MAX LEVEL &mdash; AN ABSOLUTE UNIT ${icon('star')}</div>`;
-      const sellHtml = `<button type="button" class="btn-sell" data-action="sell">
+        : '';
+      const sellHtml = `<button type="button" class="btn-sell" data-action="sell"
+          aria-label="Sell ${def.name} for ${refund} coins, sixty percent back">
           <span>SELL +${refund}</span><small>60% BACK</small>
         </button>`;
+      const actionsHtml = next
+        ? `<div class="tower-actions">${upgradeHtml}${sellHtml}</div>`
+        : `<div class="tower-max">${icon('star')} MAX LEVEL &mdash; AN ABSOLUTE UNIT ${icon('star')}</div>
+           <div class="tower-actions">${sellHtml.replace('class="btn-sell"', 'class="btn-sell btn-sell-wide"')}</div>`;
 
       this.buildBody.innerHTML = `
         <div class="tower-view">
@@ -604,29 +900,44 @@ export class App {
             </div>
           </div>
           <div class="tower-stats">${statsHtml}</div>
-          ${next ? `<div class="tower-actions">${upgradeHtml}${sellHtml}</div>` : `<div class="tower-actions">${sellHtml.replace('class="btn-sell"', 'class="btn-sell" style="flex:1;width:auto"')}</div>`}
+          ${actionsHtml}
+          ${this.warChestHtml(s)}
           <p class="build-note">You have <b>${fmtInt(s.coins)}</b> coins. ${next ? `Next level costs <b>${cost}</b>.` : 'This defence has reached its peak.'}</p>
         </div>`;
 
       const portrait = this.buildBody.querySelector<HTMLCanvasElement>('canvas[data-tower-art]');
       if (portrait) renderTowerIcon(portrait, tower.kind, tower.level);
+      this.previewTower = null;
       this.buildBody.querySelector<HTMLButtonElement>('[data-action="upgrade"]')?.addEventListener('click', () => this.tryUpgrade());
       this.buildBody.querySelector<HTMLButtonElement>('[data-action="sell"]')?.addEventListener('click', () => this.trySell());
+      this.bindWarChestButton();
     }
+  }
+
+  /** After a keyboard purchase replaces the button DOM, keep focus on the same action. */
+  private refocusBuildAction(action: 'upgrade' | 'warchest'): void {
+    window.requestAnimationFrame(() => {
+      if (this.view !== 'build') return;
+      this.buildBody.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true });
+    });
   }
 
   private tryBuild(kind: TowerKey): void {
     const s = this.state;
     const padIndex = this.selectedPad;
     if (!s || padIndex == null) return;
+    const def = TOWERS[kind];
     if (!buildTower(s, padIndex, kind)) {
+      const need = Math.max(1, Math.ceil(def.cost - s.coins - 1e-6));
       this.audio.error();
-      this.toast(`Not enough coins for ${TOWERS[kind].name} — it costs ${TOWERS[kind].cost}.`);
+      this.showBuildFeedback(`Need ${need} more coins for ${def.name}.`);
       return;
     }
+    this.clearBuildFeedback();
     this.flushEvents();
     this.hideOverlay(this.overlayBuild);
     this.selectedPad = null;
+    this.previewTower = null;
     this.view = 'playing';
     this.input.reset();
     this.input.enabled = true;
@@ -639,18 +950,44 @@ export class App {
     const s = this.state;
     const padIndex = this.selectedPad;
     if (!s || padIndex == null) return;
+    // Debounce repeated taps on the freshly re-rendered button.
+    const now = performance.now();
+    if (now < this.buildLockUntil) return;
     const tower = towerAtPad(s, padIndex);
     if (!tower) return;
     const cost = upgradeCostFor(tower);
     if (cost == null) return;
-    if (!upgradeTower(s, padIndex)) {
+    if (s.coins + 1e-6 < cost) {
       this.audio.error();
-      this.toast(`Not enough coins — that upgrade costs ${cost}.`);
+      this.showBuildFeedback(`Need ${Math.ceil(cost - s.coins - 1e-6)} more coins to upgrade.`);
       return;
     }
+    if (!upgradeTower(s, padIndex)) return;
+    this.buildLockUntil = now + 280;
+    this.clearBuildFeedback();
     this.flushEvents();
     this.updateHud(true);
     this.renderBuild();
+    this.refocusBuildAction('upgrade');
+  }
+
+  private tryBuyWarChest(): void {
+    const s = this.state;
+    if (!s) return;
+    const now = performance.now();
+    if (now < this.buildLockUntil) return;
+    const cost = warChestCost(s);
+    if (!buyWarChest(s)) {
+      this.audio.error();
+      this.showBuildFeedback(`Need ${Math.ceil(cost - s.coins - 1e-6)} more coins for the Royal War Chest.`);
+      return;
+    }
+    this.buildLockUntil = now + 260;
+    this.clearBuildFeedback();
+    this.flushEvents();
+    this.updateHud(true);
+    this.renderBuild();
+    this.refocusBuildAction('warchest');
   }
 
   private trySell(): void {
@@ -661,9 +998,11 @@ export class App {
     if (!tower) return;
     const refund = sellValueFor(tower);
     if (!sellTower(s, padIndex)) return;
+    this.clearBuildFeedback();
     this.flushEvents();
     this.hideOverlay(this.overlayBuild);
     this.selectedPad = null;
+    this.previewTower = null;
     this.view = 'playing';
     this.input.reset();
     this.input.enabled = true;
@@ -682,15 +1021,24 @@ export class App {
     if (!s) return;
     const choices = rollBoons(s, 3) as unknown as DecreeChoice[];
     if (!choices.length) {
-      // Every boon is maxed; simply carry on.
+      // Every boon is maxed; simply carry on with clean state.
+      this.hideOverlay(this.overlayDecree);
+      this.selectedPad = null;
+      this.previewTower = null;
+      this.slowmo = 0;
       this.view = 'playing';
-      this.input.enabled = true;
+      this.input.reset();
+      this.input.enabled = s.mode === 'playing';
+      this.updateHud(true);
+      this.blurActive();
       return;
     }
     this.decreeChoices = choices;
     this.decreeContext = context;
     this.slowmo = 0;
     this.selectedPad = null;
+    this.previewTower = null;
+    this.hideToast();
     this.view = 'decree';
     this.input.enabled = false;
     this.input.reset();
@@ -720,7 +1068,6 @@ export class App {
     });
     this.showOverlay(this.overlayDecree);
     this.audio.click();
-    this.blurActive();
   }
 
   private chooseDecree(index: number): void {
@@ -746,14 +1093,18 @@ export class App {
   private handleWrathClick(): void {
     const s = this.state;
     if (!s || this.view !== 'playing' || s.mode !== 'playing') return;
+    this.audio.unlock();
     if (s.wrath.active > 0) return;
     if (triggerWrath(s)) {
       this.slowmo = Math.max(this.slowmo, 0.86);
       this.flushEvents();
       this.updateHud(true);
+    } else if (s.wrath.meter >= 100 - 1e-6) {
+      this.audio.error();
+      this.toast('Crownfire is ready — waiting for a target.', 1100);
     } else {
       this.audio.error();
-      this.toast(`Crown Fire is ${Math.floor(s.wrath.meter)}% charged — slay more monsters!`, 1100);
+      this.toast(`Crownfire is ${Math.floor(s.wrath.meter)}% charged — slay more monsters!`, 1100);
     }
   }
 
@@ -771,7 +1122,10 @@ export class App {
     this.input.enabled = false;
     this.input.reset();
     this.selectedPad = null;
+    this.previewTower = null;
     this.pendingBossDecree = false;
+    this.pendingStarterDecree = false;
+    this.closePauseConfirm(false);
     this.hideOverlay(this.overlayBuild);
     this.hideOverlay(this.overlayPause);
     this.hideOverlay(this.overlayHelp);
@@ -823,7 +1177,6 @@ export class App {
     this.showOverlay(this.overlayEnd);
     this.updateHud(true);
     if (kind === 'victory') this.audio.hornSting();
-    this.blurActive();
   }
 
   private continueEndlessFlow(): void {
@@ -867,6 +1220,11 @@ export class App {
     for (const e of events) {
       if (e.type === 'waveCleared') {
         if (e.boss) { bossWaveCleared = true; this.pendingBossDecree = true; }
+        // The first Royal Decree is earned by clearing wave 1 (a reward after
+        // the first taste of combat, never a blind choice before it).
+        if (e.wave === 1 && !e.boss) this.pendingStarterDecree = true;
+        // Endless hands out a decree after every cleared wave.
+        if (this.state?.endless) this.pendingBossDecree = true;
       } else if (e.type === 'wrathTrigger') {
         this.slowmo = Math.max(this.slowmo, 0.86);
       } else if (e.type === 'bossKilled') {
@@ -876,17 +1234,25 @@ export class App {
       } else if (e.type === 'victory') {
         this.pendingVictoryBoon = bossWaveCleared || this.state?.wave.hasBoss === true;
         this.pendingBossDecree = false;
+        this.pendingStarterDecree = false;
         this.showEnd('victory');
         return;
       } else if (e.type === 'gameOver') {
         this.pendingBossDecree = false;
+        this.pendingStarterDecree = false;
         this.showEnd('defeat');
         return;
       }
     }
-    if (this.pendingBossDecree && this.state && this.state.mode === 'playing' && this.view === 'playing') {
-      this.pendingBossDecree = false;
-      this.openDecree('boss');
+    if (this.state && this.state.mode === 'playing' && this.view === 'playing') {
+      if (this.pendingStarterDecree) {
+        this.pendingStarterDecree = false;
+        this.pendingBossDecree = false;
+        this.openDecree('starter');
+      } else if (this.pendingBossDecree) {
+        this.pendingBossDecree = false;
+        this.openDecree('boss');
+      }
     }
   }
 
@@ -930,7 +1296,10 @@ export class App {
       score: s ? s.score : 0,
       enemies: s ? s.enemies.length : 0,
       towers: s ? s.towers.length : 0,
-      boss: boss ? bossTitle(s!.wave.number) : null,
+      boss: boss
+        ? (isBossWave(s!.wave.number) && bossKeyForWave(s!.wave.number) === boss.kind
+          ? bossTitle(s!.wave.number) : ENEMIES[boss.kind].name)
+        : null,
       wrath: s ? s.wrath.meter : 0,
       god: this.debugGod,
       speed: SPEEDS[this.debugSpeedIndex],
@@ -943,6 +1312,7 @@ export class App {
       this.beginRun(undefined, { debug: true });
     }
     const s = this.state!;
+    this.closePauseConfirm(false);
     this.hideOverlay(this.overlayPause);
     this.hideOverlay(this.overlayBuild);
     this.hideOverlay(this.overlayDecree);
@@ -952,31 +1322,48 @@ export class App {
     this.endShown = false;
     this.endKind = null;
     this.selectedPad = null;
+    this.previewTower = null;
     this.decreeChoices = [];
+    this.pendingDestructive = null;
     if (s.mode !== 'playing') {
+      // Revive a finished run in a clean, playable state (never leave a live
+      // run sitting at 0 Crown HP or with stale monsters/projectiles around).
       s.mode = 'playing';
       s.endless = false;
+      s.crownHp = s.crownMaxHp;
+      s.enemies = [];
+      s.bolts = [];
+      s.arrows = [];
+      s.enemyShots = [];
+      s.shockwaves = [];
+      s.wrath.active = 0;
+      s.wrath.elapsed = 0;
+      s.wrath.strikes = [];
+      s.wrath.strikeIndex = 0;
       s.wave.phase = 'intermission';
       s.wave.timeLeft = 0.4;
       s.wave.queue = [];
       s.wave.queueIndex = 0;
       s.wave.hasBoss = false;
       s.wave.bossId = null;
+      s.wave.leaked = 0;
+      s.timeScale = 1;
     }
     this.view = 'playing';
     this.hintsActive = false;
     this.slowmo = 0;
     this.pendingBossDecree = false;
+    this.pendingStarterDecree = false;
+    this.pendingVictoryBoon = false;
     this.input.reset();
     this.input.enabled = true;
     this.setHudVisible(true);
-    this.hideOverlay(this.overlayEnd);
     return s;
   }
 
   private debugJumpToWave(n: number): void {
     const s = this.debugEnsurePlaying();
-    const wave = Math.max(1, Math.min(999, Math.floor(n)));
+    const wave = Math.max(1, Math.min(MAX_DEBUG_WAVE, Math.floor(n)));
     s.enemies = [];
     s.bolts = [];
     s.arrows = [];
@@ -985,6 +1372,7 @@ export class App {
     s.wrath.active = 0;
     s.wrath.elapsed = 0;
     s.wrath.strikes = [];
+    s.wrath.strikeIndex = 0;
     s.wave.number = wave;
     s.wave.phase = 'intermission';
     s.wave.timeLeft = 0.25;
@@ -1026,8 +1414,20 @@ export class App {
     }
   }
 
+  private cancelDebugWrath(s: GameState): void {
+    s.wrath.active = 0;
+    s.wrath.elapsed = 0;
+    s.wrath.strikes = [];
+    s.wrath.strikeIndex = 0;
+    s.enemyShots = [];
+    s.shockwaves = [];
+    s.timeScale = 1;
+    this.slowmo = 0;
+  }
+
   private debugKillAll(): void {
     const s = this.debugEnsurePlaying();
+    this.cancelDebugWrath(s);
     debugKillAll(s);
     step(s, EMPTY_INPUT, 1 / 60);
     this.flushEvents();
@@ -1036,6 +1436,7 @@ export class App {
 
   private debugClearWave(): void {
     const s = this.debugEnsurePlaying();
+    this.cancelDebugWrath(s);
     debugKillAll(s);
     s.wave.queue = [];
     s.wave.queueIndex = 0;
@@ -1050,7 +1451,7 @@ export class App {
     let bossWave = Math.max(4, Math.ceil((s.wave.number + 1) / 4) * 4);
     if (isBossWave(s.wave.number) && !currentBoss(s)) bossWave = s.wave.number;
     const kind: EnemyKey = bossKeyForWave(bossWave);
-    debugSpawn(s, kind, { dist: 150, wave: bossWave });
+    debugSpawn(s, kind, { dist: 260, wave: bossWave });
     this.flushEvents();
     this.updateHud(true);
     this.toast(`Debug: ${bossTitle(bossWave)} spawned.`, 1200);
@@ -1140,6 +1541,7 @@ export class App {
     if (coins !== this.lastCoins) {
       const gained = this.lastCoins >= 0 && coins > this.lastCoins;
       this.coinNum.textContent = coins.toLocaleString('en-US');
+      this.coinPill.setAttribute('aria-label', `${coins.toLocaleString('en-US')} royal coins`);
       if (gained) {
         this.coinPill.classList.remove('bump');
         void this.coinPill.offsetWidth;
@@ -1155,7 +1557,9 @@ export class App {
         ? bossTitle(s.wave.number)
         : ENEMIES[boss.kind].name;
       this.bossName.textContent = label.toUpperCase();
-      this.bossHpText.textContent = `${Math.ceil(boss.hp).toLocaleString('en-US')} / ${Math.ceil(boss.maxHp).toLocaleString('en-US')}`;
+      this.bossHpText.textContent = boss.maxHp >= 100_000
+        ? `${fmtCompact(boss.hp)} / ${fmtCompact(boss.maxHp)}`
+        : `${Math.ceil(boss.hp).toLocaleString('en-US')} / ${Math.ceil(boss.maxHp).toLocaleString('en-US')}`;
       this.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
     }
 
@@ -1170,11 +1574,20 @@ export class App {
     const meter = Math.max(0, Math.min(100, s.wrath.meter));
     this.wrathBtn.style.setProperty('--wrath', `${meter}%`);
     const busy = s.wrath.active > 0;
-    const ready = meter >= 99.999 && !busy && s.mode === 'playing';
+    const hasTargets = s.enemies.some((e) => !e.dead);
+    const ready = meter >= 99.999 && !busy && s.mode === 'playing' && hasTargets;
+    const charged = meter >= 99.999;
     this.wrathBtn.classList.toggle('is-ready', ready);
     this.wrathBtn.classList.toggle('is-busy', busy);
     this.wrathBtn.setAttribute('aria-disabled', String(!ready && !busy));
-    this.wrathPct.textContent = busy ? 'BURN!' : ready ? 'READY' : `${Math.floor(meter)}%`;
+    this.wrathBtn.setAttribute('aria-label', busy
+      ? 'Crownfire is burning'
+      : ready
+        ? 'Unleash Crownfire — ready'
+        : charged
+          ? 'Crownfire is charged; waiting for a target'
+          : `Crownfire charging: ${Math.floor(meter)} percent`);
+    this.wrathPct.textContent = busy ? 'BURN!' : ready ? 'READY' : charged ? 'HOLD' : `${Math.floor(meter)}%`;
   }
 
   // -----------------------------------------------------------------------
@@ -1226,6 +1639,7 @@ export class App {
           ? { move: !this.input.usedMove, aim: !this.input.usedAim, build: !this.input.usedBuild, touch: this.touchMode }
           : null,
         reducedShake: !this.settings.shake,
+        previewTower: this.previewTower,
       };
       this.renderer.render(this.state, this.view === 'playing' ? dt : 0, ui);
     }

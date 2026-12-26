@@ -5,8 +5,9 @@
 // ---------------------------------------------------------------------------
 
 import {
-  BOSS_EVERY, COMBO_MILESTONES, COMBO_WINDOW, ENEMIES, FINAL_WAVE, MAX_ENEMIES,
-  PAD_DEFS, PLAYER, PLAYER_BOUNDS, SELL_REFUND, TOWERS,
+  BALLISTA_BOSS_BONUS, BALLISTA_PIERCE_FALLOFF, BOSS_EVERY, COMBO_MILESTONES, COMBO_WINDOW,
+  ENEMIES, FINAL_WAVE, MAX_ENEMIES, PAD_DEFS, PLAYER, PLAYER_BOUNDS, SELL_REFUND,
+  STORM_CHAIN_FALLOFF, STORM_CHAIN_RADIUS, TOWERS, WAR_CHEST,
   TOWER_MAX_LEVEL, WRATH_BOSS_BASE, WRATH_BOSS_PER_WAVE, WRATH_MAX,
   bossHpFor, bossTitle, enemyCoinScale, enemyHpScale, enemySpeedScale, isBossWave,
   type EnemyKey, type PadDef, type TowerKey, type TowerStats,
@@ -224,6 +225,7 @@ export type SimEvent =
   | { type: 'wrathStrike'; x: number; y: number; boss: boolean; elite: boolean }
   | { type: 'wrathEnd' }
   | { type: 'boonChosen'; id: string }
+  | { type: 'warChestBought'; level: number; cost: number }
   | { type: 'padUnlocked'; padIndex: number }
   | { type: 'gameOver' }
   | { type: 'victory' };
@@ -258,6 +260,8 @@ export interface GameState {
   bossesKilled: number;
   wavesCleared: number;
   boons: Record<string, number>;
+  /** Unlimited coin sink: +6% damage to towers and rider per level. */
+  warChest: number;
   wrath: WrathState;
   nextId: number;
   events: SimEvent[];
@@ -309,8 +313,8 @@ export function createGame(seed: number = randomSeed()): GameState {
       hasBoss: false,
       bossId: null,
     },
-    coins: 10,
-    totalCoins: 10,
+    coins: 35,
+    totalCoins: 35,
     coinsSpent: 0,
     score: 0,
     kills: 0,
@@ -320,6 +324,7 @@ export function createGame(seed: number = randomSeed()): GameState {
     bossesKilled: 0,
     wavesCleared: 0,
     boons: {},
+    warChest: 0,
     wrath: { meter: 0, active: 0, elapsed: 0, strikes: [], strikeIndex: 0 },
     nextId: 1,
     events: [],
@@ -374,9 +379,17 @@ export function towerAtPad(state: GameState, padIndex: number): Tower | null {
   return state.towers.find((t) => t.id === pad.towerId) ?? null;
 }
 
+export function warChestCost(state: GameState): number {
+  return Math.round(WAR_CHEST.baseCost * Math.pow(WAR_CHEST.costGrowth, state.warChest));
+}
+
+export function warChestMult(state: GameState): number {
+  return Math.pow(1 + WAR_CHEST.damageBonus, state.warChest);
+}
+
 export function towerStats(state: GameState, tower: Tower): TowerStats {
   const base = TOWERS[tower.kind].stats(tower.level);
-  const dmgMul = Math.pow(1.2, boonStacks(state, 'master_engineer'));
+  const dmgMul = Math.pow(1.2, boonStacks(state, 'master_engineer')) * warChestMult(state);
   const cdMul = 1 / Math.pow(1.18, boonStacks(state, 'rapid_volley'));
   return {
     damage: base.damage * dmgMul,
@@ -390,7 +403,7 @@ export function towerStats(state: GameState, tower: Tower): TowerStats {
 export function previewTowerStats(state: GameState, kind: TowerKey, level: number): TowerStats {
   const base = TOWERS[kind].stats(level);
   return {
-    damage: base.damage * Math.pow(1.2, boonStacks(state, 'master_engineer')),
+    damage: base.damage * Math.pow(1.2, boonStacks(state, 'master_engineer')) * warChestMult(state),
     cooldown: base.cooldown / Math.pow(1.18, boonStacks(state, 'rapid_volley')),
     range: base.range,
     special: base.special,
@@ -478,6 +491,18 @@ export function sellTower(state: GameState, padIndex: number): boolean {
   return true;
 }
 
+export function buyWarChest(state: GameState): boolean {
+  if (state.mode !== 'playing') return false;
+  const cost = warChestCost(state);
+  if (state.coins + 1e-6 < cost) return false;
+  state.coins -= cost;
+  state.coinsSpent += cost;
+  state.warChest += 1;
+  state.hudDirty = true;
+  emit(state, { type: 'warChestBought', level: state.warChest, cost });
+  return true;
+}
+
 export function applyBoon(state: GameState, id: string): boolean {
   const def = BOON_BY_ID[id];
   if (!def) return false;
@@ -485,8 +510,8 @@ export function applyBoon(state: GameState, id: string): boolean {
   if (before >= def.maxStacks) return false;
   state.boons[id] = before + 1;
   if (id === 'iron_crown') {
-    state.crownMaxHp += 3;
-    state.crownHp = Math.min(state.crownMaxHp, state.crownHp + 3);
+    state.crownMaxHp += 4;
+    state.crownHp = Math.min(state.crownMaxHp, state.crownHp + 4);
   }
   state.hudDirty = true;
   emit(state, { type: 'boonChosen', id });
@@ -496,6 +521,8 @@ export function applyBoon(state: GameState, id: string): boolean {
 export function triggerWrath(state: GameState): boolean {
   if (state.mode !== 'playing') return false;
   if (state.wrath.active > 0 || state.wrath.meter < WRATH_MAX - 1e-6) return false;
+  // Never waste the meter during an intermission or on an empty road.
+  if (!state.enemies.some((e) => !e.dead)) return false;
   state.wrath.meter = 0;
   state.wrath.active = 0.92;
   state.wrath.elapsed = 0;
@@ -577,8 +604,11 @@ export function step(state: GameState, input: InputFrame, dtReal: number): void 
   updateArrows(state, dt);
   updateTowers(state, dt);
   updateEnemies(state, dt);
+  if (state.mode !== 'playing') { cleanup(state); return; }
   updateEnemyShots(state, dt);
+  if (state.mode !== 'playing') { cleanup(state); return; }
   updateShockwaves(state, dt);
+  if (state.mode !== 'playing') { cleanup(state); return; }
   tickCombo(state, dt);
   cleanup(state);
 
@@ -600,7 +630,8 @@ function updateWrath(state: GameState, dtReal: number): void {
     emit(state, { type: 'wrathStrike', x, y, boss: isBoss, elite: isElite });
     if (enemy) {
       if (enemy.boss) {
-        const dmg = WRATH_BOSS_BASE + WRATH_BOSS_PER_WAVE * state.wave.number + 0.12 * enemy.maxHp;
+        const dmg = WRATH_BOSS_BASE + WRATH_BOSS_PER_WAVE * state.wave.number
+          + (0.12 + 0.05 * boonStacks(state, 'war_drums')) * enemy.maxHp;
         damageEnemy(state, enemy, dmg, 'wrath');
       } else {
         // Regular monsters are simply erased.
@@ -684,6 +715,13 @@ function maybeFinishWave(state: GameState): void {
   if (state.enemies.some((e) => !e.dead)) return;
   if (state.mode !== 'playing') return;
 
+  // The road is clear: no stray orb or shockwave may follow the player into
+  // the intermission or the next wave.
+  state.enemyShots = [];
+  state.shockwaves = [];
+  state.bolts = state.bolts.filter((b) => !b.dead);
+  state.arrows = state.arrows.filter((a) => !a.dead);
+
   const clearedWave = w.number;
   const perfect = w.leaked === 0;
   const bonus = Math.round(8 + clearedWave + (perfect ? 6 + clearedWave * 0.5 : 0));
@@ -702,7 +740,7 @@ function maybeFinishWave(state: GameState): void {
 
   w.number = clearedWave + 1;
   w.phase = 'intermission';
-  w.timeLeft = w.hasBoss ? 2.0 : 1.25;
+  w.timeLeft = w.hasBoss ? 1.6 : 0.9;
   w.hasBoss = false;
   w.bossId = null;
   w.queue = [];
@@ -734,7 +772,7 @@ function spawnEnemy(state: GameState, kind: EnemyKey, opts: SpawnOpts = {}): Ene
   if (elite) hp *= 3.2;
 
   const radius = def.radius * (elite ? 1.22 : 1);
-  const dist = opts.dist ?? (boss ? 6 : 0);
+  const dist = opts.dist ?? (boss ? 320 : 0);
   const laneOffset = boss ? 0 : state.rng.range(-1, 1) * Math.max(0, PATH_HALF_WIDTH - radius - 4);
   const b = ROAD.pointAt(dist);
   const t = ROAD.tangentAt(dist);
@@ -800,7 +838,7 @@ function updatePlayer(state: GameState, input: InputFrame, dt: number): void {
   let my = input.moveY;
   const ml = Math.hypot(mx, my);
   if (ml > 1) { mx /= ml; my /= ml; }
-  const speedMul = Math.pow(1.12, boonStacks(state, 'royal_steed'));
+  const speedMul = 1 + 0.12 * boonStacks(state, 'royal_steed');
   const speed = PLAYER.moveSpeed * speedMul;
   p.vx = mx * speed;
   p.vy = my * speed;
@@ -872,7 +910,7 @@ function firePlayerVolley(state: GameState, baseAngle: number, target: Enemy | n
       vy: Math.sin(angle) * speed,
       speed,
       angle,
-      damage: PLAYER.boltDamage * Math.pow(1.25, boonStacks(state, 'keen_edge')),
+      damage: PLAYER.boltDamage * Math.pow(1.25, boonStacks(state, 'keen_edge')) * warChestMult(state) * (p.moving ? 1 + 0.45 + 0.15 * boonStacks(state, 'royal_steed') : 1),
       mult: 1,
       bouncesLeft: 2 * boonStacks(state, 'seeker_bolts'),
       homingId: target ? target.id : null,
@@ -884,6 +922,27 @@ function firePlayerVolley(state: GameState, baseAngle: number, target: Enemy | n
   p.fireCd = PLAYER.fireInterval / Math.pow(1.22, boonStacks(state, 'rapid_reload'));
   p.muzzle = 0.08;
   emit(state, { type: 'playerShoot', x: p.x, y: p.y - 8, angle: baseAngle, count });
+}
+
+/** Earliest t in [0,1] where segment a→b enters circle (c, r), or null. */
+function sweptHitT(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, r: number,
+): number | null {
+  const dx = bx - ax, dy = by - ay;
+  const fx = ax - cx, fy = ay - cy;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-9) return null;
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - r * r;
+  let disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  disc = Math.sqrt(disc);
+  const t1 = (-b - disc) / (2 * a);
+  const t2 = (-b + disc) / (2 * a);
+  if (t1 >= 0 && t1 <= 1) return t1;
+  if (t2 >= 0 && t2 <= 1) return t2;
+  return null;
 }
 
 function updateBolts(state: GameState, dt: number): void {
@@ -906,27 +965,35 @@ function updateBolts(state: GameState, dt: number): void {
       }
     }
 
-    bolt.x += bolt.vx * dt;
-    bolt.y += bolt.vy * dt;
-    if (bolt.x < -40 || bolt.x > 580 || bolt.y < -60 || bolt.y > 1030) { bolt.dead = true; continue; }
+    const prevX = bolt.x, prevY = bolt.y;
+    const nextX = prevX + bolt.vx * dt;
+    const nextY = prevY + bolt.vy * dt;
+    bolt.x = nextX;
+    bolt.y = nextY;
+    if (nextX < -40 || nextX > 580 || nextY < -60 || nextY > 1030) { bolt.dead = true; continue; }
 
-    // Find first enemy struck this tick.
+    // Swept collision: find the first enemy along this tick's movement, so
+    // fast bolts cannot tunnel through small monsters on a slow device.
     let hit: Enemy | null = null;
+    let bestT = Infinity;
     let bestD = Infinity;
     for (const e of state.enemies) {
       if (e.dead) continue;
-      const dx = e.x - bolt.x;
-      const dy = e.y - bolt.y;
       const rr = e.radius + PLAYER.boltRadius;
+      const t = sweptHitT(prevX, prevY, nextX, nextY, e.x, e.y, rr);
+      if (t == null) continue;
+      const dx = e.x - nextX;
+      const dy = e.y - nextY;
       const d2 = dx * dx + dy * dy;
-      if (d2 <= rr * rr && d2 < bestD) { bestD = d2; hit = e; }
+      if (t < bestT - 1e-9 || (Math.abs(t - bestT) <= 1e-9 && d2 < bestD)) {
+        bestT = t; bestD = d2; hit = e;
+      }
     }
     if (!hit) continue;
 
     const target = hit;
     bolt.hitIds.push(target.id);
-    const giantMul = target.elite || target.boss ? Math.pow(1.25, boonStacks(state, 'giant_slayer')) : 1;
-    const dmg = bolt.damage * bolt.mult * giantMul;
+    const dmg = bolt.damage * bolt.mult;
     damageEnemy(state, target, dmg, 'player');
 
     // Explosive splash.
@@ -940,14 +1007,13 @@ function updateBolts(state: GameState, dt: number): void {
         const dy = other.y - target.y;
         const rr = radius + other.radius * 0.5;
         if (dx * dx + dy * dy <= rr * rr) {
-          const gm = other.elite || other.boss ? Math.pow(1.25, boonStacks(state, 'giant_slayer')) : 1;
-          damageEnemy(state, other, dmg * splashFrac * gm, 'splash');
+          damageEnemy(state, other, dmg * splashFrac, 'splash');
         }
       }
     }
 
     // Ricochet to a nearby untouched enemy.
-    if (bolt.bouncesLeft > 0 && bolt.mult * 0.7 > 0.2) {
+    if (bolt.bouncesLeft > 0) {
       const fromX = target.x;
       const fromY = target.y;
       let next: Enemy | null = null;
@@ -1081,13 +1147,13 @@ function updateTowers(state: GameState, dt: number): void {
           if (perp <= 15 + e.radius * 0.55) hits.push({ e, proj });
         }
         hits.sort((a, b) => a.proj - b.proj);
-        const maxHits = stats.special + 1;
+        const maxHits = stats.special;
         let n = 0;
         for (const h of hits) {
           if (n >= maxHits) break;
           if (h.e.dead) continue;
-          const bonus = h.e.boss || h.e.elite ? 1.5 : 1;
-          damageEnemy(state, h.e, stats.damage * bonus, 'tower');
+          const bonus = h.e.boss || h.e.elite ? BALLISTA_BOSS_BONUS : 1;
+          damageEnemy(state, h.e, stats.damage * bonus * Math.pow(BALLISTA_PIERCE_FALLOFF, n), 'tower');
           n++;
         }
         tower.cooldown = stats.cooldown;
@@ -1113,12 +1179,12 @@ function updateTowers(state: GameState, dt: number): void {
             if (e.dead || hitIds.includes(e.id)) continue;
             const dx = e.x - current.x, dy = e.y - current.y;
             const d2 = dx * dx + dy * dy;
-            if (d2 < 112 * 112 && d2 < nd) { nd = d2; next = e; }
+            if (d2 < STORM_CHAIN_RADIUS * STORM_CHAIN_RADIUS && d2 < nd) { nd = d2; next = e; }
           }
           if (!next) break;
           hitIds.push(next.id);
           points.push({ x: next.x, y: next.y });
-          dmg *= 0.82;
+          dmg *= STORM_CHAIN_FALLOFF;
           damageEnemy(state, next, dmg, 'tower');
           current = next;
         }
@@ -1222,6 +1288,7 @@ function updateEnemies(state: GameState, dt: number): void {
     }
     if (e.dist >= len) {
       handleLeak(state, e);
+      if (state.mode !== 'playing') break;
       continue;
     }
     placeEnemy(e);
@@ -1232,6 +1299,7 @@ function updateEnemies(state: GameState, dt: number): void {
       const rr = e.radius + PLAYER.radius - 2;
       if (dx * dx + dy * dy <= rr * rr) {
         hitRider(state, e.boss ? 2 : 1, e.x, e.y);
+        if (state.mode !== 'playing') break;
       }
     }
   }
@@ -1290,6 +1358,7 @@ function updateEnemyShots(state: GameState, dt: number): void {
       shot.dead = true;
       const invuln = p.invuln > 0;
       const hit = invuln ? false : hitRider(state, shot.damage, shot.x, shot.y);
+      if (state.mode !== 'playing') break;
       emit(state, { type: 'hexHit', x: shot.x, y: shot.y, hitPlayer: hit });
     }
   }
@@ -1310,6 +1379,7 @@ function updateShockwaves(state: GameState, dt: number): void {
       if (Math.abs(d - sw.r) <= 18 + PLAYER.radius * 0.5 && p.invuln <= 0) {
         sw.done = true;
         hitRider(state, sw.damage, sw.x, sw.y);
+        if (state.mode !== 'playing') break;
       }
     }
   }
@@ -1321,6 +1391,9 @@ function updateShockwaves(state: GameState, dt: number): void {
 
 function damageEnemy(state: GameState, enemy: Enemy, amount: number, source: DamageSource): void {
   if (enemy.dead || amount <= 0) return;
+  if (source !== 'wrath' && (enemy.elite || enemy.boss)) {
+    amount *= Math.pow(1.2, boonStacks(state, 'giant_slayer'));
+  }
   const before = enemy.hp;
   enemy.hp = Math.max(0, enemy.hp - amount);
   enemy.hitFlash = 0.12;
@@ -1355,7 +1428,9 @@ function killEnemy(state: GameState, enemy: Enemy, source: DamageSource): void {
   const scoreGain = Math.round(enemy.scoreValue * multiplier);
   state.score += scoreGain;
 
-  const coinGain = enemy.coinValue * Math.pow(1.25, boonStacks(state, 'golden_touch'));
+  const golden = boonStacks(state, 'golden_touch');
+  let coinGain = enemy.coinValue * Math.pow(1.25, golden);
+  if (source === 'wrath') coinGain *= 1 + 0.5 * golden;
   addCoins(state, coinGain);
   state.kills += 1;
 
@@ -1374,7 +1449,7 @@ function killEnemy(state: GameState, enemy: Enemy, source: DamageSource): void {
 
   // Wrath charge (kills caused by Wrath itself do not recharge it).
   if (source !== 'wrath' && state.wrath.active <= 0) {
-    const gain = enemy.wrathValue * Math.pow(1.3, boonStacks(state, 'war_drums'));
+    const gain = enemy.wrathValue * Math.pow(1.25, boonStacks(state, 'war_drums'));
     state.wrath.meter = Math.min(WRATH_MAX, state.wrath.meter + gain);
   }
 
@@ -1383,12 +1458,6 @@ function killEnemy(state: GameState, enemy: Enemy, source: DamageSource): void {
     // The death of a boss detonates every add it summoned.
     const adds = state.enemies.filter((e) => !e.dead && e.summoned && e.ownerBossId === enemy.id);
     for (const add of adds) killEnemy(state, add, 'wrath');
-    // A small royal reprieve.
-    const before = state.crownHp;
-    state.crownHp = Math.min(state.crownMaxHp, state.crownHp + 2);
-    if (state.crownHp > before) {
-      emit(state, { type: 'heal', amount: state.crownHp - before, x: state.player.x, y: state.player.y - 24 });
-    }
     emit(state, {
       type: 'bossKilled', id: enemy.id, kind: enemy.kind, x: enemy.x, y: enemy.y,
       name: ENEMIES[enemy.kind].name,
